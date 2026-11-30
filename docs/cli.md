@@ -22,6 +22,12 @@ To regenerate an existing entry, use `--replace`. Bitácora saves a timestamped
 backup alongside the entry before replacing it. The original remains in place
 if generation or validation fails.
 
+An entry generated before its day ends is marked as a preview. When the daily
+schedule runs after that day closes, it can replace the matching preview with a
+complete entry and saves a backup first. The schedule processes the latest
+completed day; changing the day boundary or time zone protects older previews
+from automatic replacement.
+
 ## Date, archive, and instructions
 
 The default interval is the latest completed midnight-to-midnight day in

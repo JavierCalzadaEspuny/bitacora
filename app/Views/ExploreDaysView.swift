@@ -6,8 +6,11 @@ struct ExploreDaysView: View {
     @State private var preview: DiaryDayPreview?
     @State private var previewError: String?
     @State private var checking = false
-    @State private var confirmingReplacement = false
+    @State private var confirmingGeneration = false
     @State private var previewTask: Task<Void, Never>?
+    @State private var now = Date()
+
+    private let clock = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
 
     init(store: DiaryStore) {
         self.store = store
@@ -15,7 +18,8 @@ struct ExploreDaysView: View {
     }
 
     private var latestDay: Date {
-        store.latestClosedDay()
+        let closed = store.latestClosedDay(now: now)
+        return store.diaryCalendar.date(byAdding: .day, value: 1, to: closed) ?? closed
     }
 
     private var latestDayEnd: Date {
@@ -29,6 +33,10 @@ struct ExploreDaysView: View {
 
     private var isLatestDay: Bool {
         dateKey >= store.dateKey(for: latestDay)
+    }
+
+    private var isInProgress: Bool {
+        dateKey == store.dateKey(for: latestDay)
     }
 
     private var entryExists: Bool {
@@ -61,31 +69,42 @@ struct ExploreDaysView: View {
             actionBar
         }
         .onAppear {
+            now = Date()
             if store.entriesLoaded {
                 store.refreshEntries()
             }
         }
-        .onChange(of: selectedDay) {
-            previewTask?.cancel()
-            previewTask = nil
-            checking = false
-            preview = nil
-            previewError = nil
+        .onReceive(clock) { time in
+            now = time
+            clampSelectedDay()
         }
-        .onChange(of: store.timezone) { clampSelectedDay() }
-        .onChange(of: store.hour) { clampSelectedDay() }
-        .onChange(of: store.minute) { clampSelectedDay() }
+        .onChange(of: selectedDay) { clearPreview() }
+        .onChange(of: store.timezone) { selectionSettingsChanged() }
+        .onChange(of: store.hour) { selectionSettingsChanged() }
+        .onChange(of: store.minute) { selectionSettingsChanged() }
         .onDisappear {
             previewTask?.cancel()
             previewTask = nil
         }
-        .alert("Replace existing entry?", isPresented: $confirmingReplacement) {
+        .alert(entryExists ? "Replace existing entry?" : "Generate a preview?", isPresented: $confirmingGeneration) {
             Button("Cancel", role: .cancel) { }
-            Button("Replace", role: .destructive) {
-                store.generate(date: dateKey, replace: true)
+            if entryExists {
+                Button("Replace", role: .destructive) {
+                    store.generate(date: dateKey, replace: true)
+                }
+            } else {
+                Button("Generate") {
+                    store.generate(date: dateKey)
+                }
             }
         } message: {
-            Text("An entry already exists for this day.")
+            if entryExists && isInProgress {
+                Text("An entry already exists. The new entry will remain a preview until the day ends.")
+            } else if entryExists {
+                Text("An entry already exists for this day.")
+            } else {
+                Text("This day is still in progress. The daily schedule can update this preview after the day ends.")
+            }
         }
     }
 
@@ -109,6 +128,12 @@ struct ExploreDaysView: View {
             .environment(\.calendar, store.diaryCalendar)
             .environment(\.timeZone, store.diaryCalendar.timeZone)
             .disabled(checking || store.working)
+
+            if isInProgress {
+                Text("In progress")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
 
             Button("Next Day", systemImage: "chevron.right") {
                 stepDay(by: 1)
@@ -199,7 +224,7 @@ struct ExploreDaysView: View {
             ContentUnavailableView(
                 "No Conversations Found",
                 systemImage: "tray",
-                description: Text("No archived conversations matched \(dateKey).")
+                description: Text("No conversations found for this day.")
             )
         } else {
             ContentUnavailableView(
@@ -225,14 +250,14 @@ struct ExploreDaysView: View {
             Spacer()
 
             Button("Generate") {
-                if entryExists {
-                    confirmingReplacement = true
+                if entryExists || isInProgress {
+                    confirmingGeneration = true
                 } else {
                     store.generate(date: dateKey)
                 }
             }
             .buttonStyle(.borderedProminent)
-            .disabled(checking || store.working || (!entryExists && preview?.conversations == 0))
+            .disabled(checking || store.working || preview?.conversations == 0)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
@@ -257,6 +282,19 @@ struct ExploreDaysView: View {
         if dateKey > store.dateKey(for: latest) {
             selectedDay = latest
         }
+    }
+
+    private func clearPreview() {
+        previewTask?.cancel()
+        previewTask = nil
+        checking = false
+        preview = nil
+        previewError = nil
+    }
+
+    private func selectionSettingsChanged() {
+        clearPreview()
+        clampSelectedDay()
     }
 
     private func checkDay() {

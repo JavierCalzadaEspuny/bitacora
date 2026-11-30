@@ -62,6 +62,8 @@ def collect(db: sqlite3.Connection, day: date, day_start: time = DAY_START,
             timezone: ZoneInfo = MADRID) -> list[dict]:
     start = day_boundary(day, day_start, timezone)
     end = day_boundary(day + timedelta(days=1), day_start, timezone)
+    now = datetime.now(UTC)
+    query_end = min(end, now)
     providers = ", ".join("?" for _ in AGENTS)
     reserved_paths = {str(RUNS_DIR), str(RUNS_DIR.resolve())}
     exclude = " AND ".join(
@@ -80,7 +82,7 @@ def collect(db: sqlite3.Connection, day: date, day_start: time = DAY_START,
         ORDER BY s.agent, s.id, m.ordinal
         """,
         (*AGENTS, *(value for path in reserved_paths for value in (path, path + "/", path + "/")),
-         start.isoformat(), end.isoformat()),
+         start.isoformat(), query_end.isoformat()),
     )
     threads = {}
     for key, source, fidelity, role, timestamp, text in rows:
@@ -88,7 +90,7 @@ def collect(db: sqlite3.Connection, day: date, day_start: time = DAY_START,
         stamp = datetime.fromisoformat(timestamp)
         if stamp.tzinfo is None:
             stamp = stamp.replace(tzinfo=UTC)
-        if not start <= stamp < end or not text or not text.strip():
+        if not start <= stamp < end or stamp > now or not text or not text.strip():
             continue
         thread = threads.setdefault(key, {
             "id": key, "source": source,

@@ -171,9 +171,11 @@ final class DiaryStore {
     func latestClosedDay(now: Date = Date()) -> Date {
         let cal = diaryCalendar
         let today = cal.startOfDay(for: now)
-        let localTime = cal.dateComponents([.hour, .minute], from: now)
-        let minuteOfDay = (localTime.hour ?? 0) * 60 + (localTime.minute ?? 0)
-        let offset = minuteOfDay < (hour * 60 + minute) ? -2 : -1
+        var boundaryComponents = cal.dateComponents([.year, .month, .day], from: now)
+        boundaryComponents.hour = hour
+        boundaryComponents.minute = minute
+        let boundary = cal.date(from: boundaryComponents) ?? today
+        let offset = now < boundary ? -2 : -1
         return cal.date(byAdding: .day, value: offset, to: today) ?? today
     }
 

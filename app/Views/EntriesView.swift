@@ -9,6 +9,16 @@ struct EntriesView: View {
     @State private var markdownContent = ""
     @State private var loadError: String?
 
+    private var isPreview: Bool {
+        markdownContent.hasPrefix("<!-- bitacora: provisional v1 ")
+            && (markdownContent.split(separator: "\n", maxSplits: 1).first?.hasSuffix(" -->") ?? false)
+    }
+
+    private var displayedContent: String {
+        guard isPreview, let newline = markdownContent.firstIndex(of: "\n") else { return markdownContent }
+        return String(markdownContent[markdownContent.index(after: newline)...])
+    }
+
     private var filteredEntries: [DiaryEntry] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return store.entries }
@@ -148,6 +158,11 @@ struct EntriesView: View {
                         Text("\(entry.weekdaySubtitle) · \(entry.id).md")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        if isPreview {
+                            Text("Preview")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
                     Button("Open in Editor", systemImage: "arrow.up.forward.app") {
@@ -167,7 +182,7 @@ struct EntriesView: View {
                     }
                 } else {
                     ScrollView {
-                        Text(verbatim: markdownContent)
+                        Text(verbatim: displayedContent)
                             .lineSpacing(4)
                             .frame(maxWidth: 740, alignment: .leading)
                             .padding(24)

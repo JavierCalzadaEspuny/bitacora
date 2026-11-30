@@ -12,7 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import NamedTuple
@@ -314,6 +314,10 @@ class RunResult(NamedTuple):
     state: str
 
 
+def provisional_marker(day, day_start, timezone) -> str:
+    return f"<!-- bitacora: provisional v1 {day} {day_start.isoformat(timespec='minutes')} {timezone.key} -->\n"
+
+
 def run(argv: list[str] | None = None, now: datetime | None = None) -> RunResult:
     parser = argparse.ArgumentParser(description=__doc__)
     add_selection_arguments(parser)
@@ -369,6 +373,11 @@ def run(argv: list[str] | None = None, now: datetime | None = None) -> RunResult
         print("Waiting for the scheduled day boundary.")
         return RunResult(0, "waiting")
     day = args.date or latest_closed_day(local, args.day_start, args.timezone)
+    cutoff = local.astimezone(UTC)
+    day_end = day_boundary(day + timedelta(days=1), args.day_start, args.timezone)
+    day_start = day_boundary(day, args.day_start, args.timezone)
+    provisional = not args.scheduled and day_start <= cutoff < day_end
+    marker = provisional_marker(day, args.day_start, args.timezone)
     try:
         output = args.output_dir.expanduser().resolve()
         note = output / f"{day}.md"
@@ -405,12 +414,20 @@ def run(argv: list[str] | None = None, now: datetime | None = None) -> RunResult
         try:
             fcntl.flock(directory, fcntl.LOCK_EX)
             original = None
+            replacing = args.replace and not args.scheduled
             if note.exists() or note.is_symlink():
-                if args.replace:
-                    if note.is_symlink() or not note.is_file():
+                if note.is_symlink() or not note.is_file():
+                    if replacing:
                         raise DiaryError("The existing entry is not a regular file and cannot be replaced.")
+                    print(f"{day} already published at {note}")
+                    return RunResult(0, "existing")
+                if args.scheduled and cutoff >= day_end:
+                    existing = note.read_bytes()
+                    if existing.startswith(marker.encode("utf-8")):
+                        original, replacing = existing, True
+                elif replacing:
                     original = note.read_bytes()
-                else:
+                if not replacing:
                     print(f"{day} already published at {note}")
                     return RunResult(0, "existing")
             if args.scheduled:
@@ -435,6 +452,8 @@ def run(argv: list[str] | None = None, now: datetime | None = None) -> RunResult
                                      args.model, args.effort)
             if not response.strip():
                 raise DiaryError("Agent returned an empty response")
+            if any(line.lstrip().startswith("<!-- bitacora: provisional ") for line in response.splitlines()):
+                raise DiaryError("Agent returned reserved diary metadata; no entry was published")
             missing = sum(
                 re.search(r"(?<![\w-])" + re.escape(thread["id"]) + r"(?![\w-])", response) is None
                 for thread in threads
@@ -442,7 +461,7 @@ def run(argv: list[str] | None = None, now: datetime | None = None) -> RunResult
             if missing:
                 raise DiaryError(f"Agent response is missing {missing} of {len(threads)} session references")
             try:
-                publish(note, response, replace=args.replace, original=original)
+                publish(note, (marker if provisional else "") + response, replace=replacing, original=original)
             except FileExistsError:
                 print(f"{day} already published at {note}")
                 return RunResult(0, "existing")
