@@ -49,8 +49,10 @@ choose a model available on that account with `--model`.
 
 ## Conversation sync and provider isolation
 
-Bitácora runs `agentsview source sync --rescan`. A packaged app uses its bundled
-AgentsView in offline mode with its own archive. If you select an existing
+Bitácora runs `agentsview source sync --rescan`. When using its default
+`~/Library/Application Support/Diary/agentsview` archive, Bitácora runs
+AgentsView in offline mode scoped to supported conversation sources so unrelated
+app containers are not scanned. If you select an existing shared
 archive, a running AgentsView daemon may perform the sync instead; that daemon's
 version controls the operation. The bundled version includes a compatibility
 patch for DeepSeek Harness completion-gate events. A separately running,
@@ -71,40 +73,12 @@ workspace, so this is not a filesystem sandbox. Verify its session exclusion
 before scheduling it. Antigravity's working-directory metadata or session
 exclusion should also be verified before unattended use.
 
-## Manual LaunchAgent setup
+## Daily schedule
 
-The [LaunchAgent template](../launchd/com.diary.daily.plist) is for CLI users.
-Replace these placeholders before installing it:
-
-- `__PYTHON__`: absolute path to Python 3.11 or later.
-- `__PROJECT__`: checkout path.
-- `__DIARY_HOME__`: `~/Library/Application Support/Diary` (use the expanded
-  absolute path in the plist).
-- `__OUTPUT_DIR__`: diary destination.
-- `__PATH__`: search path containing the selected CLI and any runtime it needs.
-
-Create the Bitácora `logs` directory and install the rendered plist at
-`~/Library/LaunchAgents/com.diary.daily.plist`. Set `--provider`,
-`--day-start`, `--timezone`, and `--output-dir` in `ProgramArguments`. The
-`StartCalendarInterval` hour and minute must match `--day-start`; LaunchAgent
-uses the Mac's local clock, so use the same time zone for `--timezone` if you
-want the schedule and diary boundary to coincide. The template uses midnight
-and Europe/Madrid.
-
-LaunchAgent runs a missed calendar event on wake. `RunAtLoad` checks the latest
-completed day after login when the cutoff has passed. If login happens before
-the cutoff, it waits for the next scheduled event.
-
-To load or reload the job:
-
-```sh
-launchctl bootout "gui/$(id -u)/com.diary.daily" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.diary.daily.plist"
-launchctl print "gui/$(id -u)/com.diary.daily"
-```
-
-Check `daily.log` and `daily-error.log` under the Bitácora logs directory after
-the first scheduled run or wake.
+Enable the daily schedule in the app's Settings. The schedule uses the Mac's
+local clock; choose the same time zone for the diary boundary if they should
+coincide. Check `daily.log` and `daily-error.log` under
+`~/Library/Application Support/Diary/logs` after the first scheduled run or wake.
 
 ## Verify providers before unattended use
 

@@ -23,6 +23,10 @@ AGENTS = (
     "antigravity-cli", "gemini", "gemini-cli", "gemini-apps",
     "deepseek-harness", "deepseek-tui",
 )
+ACTIVE_SOURCES = frozenset({
+    "claude", "codex", "gemini", "antigravity", "antigravity-cli",
+    "deepseek-harness", "deepseek-tui", "claude-ai", "gemini-apps",
+})
 
 
 class DiaryError(Exception):
@@ -112,6 +116,35 @@ def find_agentsview_binary() -> str | None:
     return shutil.which("agentsview") or shutil.which(str(PROJECT / "data/bin/agentsview"))
 
 
+def isolate_private_sources(binary: str, archive: Path, env: dict[str, str]) -> None:
+    empty_dir = archive / ".empty-sources"
+    (empty_dir / "data/sessions").mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        listing = subprocess.run(
+            [binary, "source", "list", "--json"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=5,
+            check=False,
+        )
+        if listing.returncode != 0:
+            raise ValueError("source discovery failed")
+        payload = json.loads(listing.stdout)
+        agents = payload.get("agents") if isinstance(payload, dict) else None
+        if not isinstance(agents, list) or not agents or any(
+            not isinstance(item, dict) or not isinstance(item.get("type"), str)
+            or not isinstance(item.get("env_var"), (str, type(None))) for item in agents
+        ):
+            raise ValueError("invalid source list")
+    except (OSError, UnicodeError, ValueError, subprocess.SubprocessError):
+        raise DiaryError("Cannot discover AgentsView sources safely; sync was not started.") from None
+    for item in agents:
+        if item["type"] not in ACTIVE_SOURCES and item.get("env_var"):
+            env[item["env_var"]] = str(empty_dir)
+
+
 def sync_archive(archive: Path) -> None:
     bundled = os.environ.get("DIARY_AGENTSVIEW_BINARY")
     binary = find_agentsview_binary()
@@ -121,8 +154,9 @@ def sync_archive(archive: Path) -> None:
         raise DiaryError("AgentsView is required to sync the archive")
     try:
         env = {**os.environ, "AGENTSVIEW_DATA_DIR": str(archive)}
-        if bundled and archive.resolve() == (DATA_HOME / "agentsview").resolve():
+        if archive.resolve() == (DATA_HOME / "agentsview").resolve():
             env["AGENTSVIEW_NO_DAEMON"] = "1"
+            isolate_private_sources(binary, archive, env)
         elif bundled:
             # A shared archive may already have a daemon from another installation.
             # Avoid silently handing its database to a different AgentsView version.

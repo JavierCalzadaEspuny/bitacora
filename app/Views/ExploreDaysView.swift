@@ -65,7 +65,9 @@ struct ExploreDaysView: View {
             actionBar
         }
         .onAppear {
-            store.refreshEntries()
+            if store.entriesLoaded {
+                store.refreshEntries()
+            }
         }
         .onChange(of: selectedDay) {
             previewTask?.cancel()

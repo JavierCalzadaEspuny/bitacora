@@ -37,11 +37,23 @@ enum DiaryEnvironment {
     }()
 
     static let bundledEnginePath: String = {
-        Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/diary-engine").path
+        if let runtime = bundledRuntimePath {
+            let onedir = URL(fileURLWithPath: runtime)
+                .appendingPathComponent("engine/diary-engine").path
+            if FileManager.default.isExecutableFile(atPath: onedir) {
+                return onedir
+            }
+        }
+        return Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/diary-engine").path
     }()
 
     static let bundledAgentsViewPath: String = {
         Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/agentsview").path
+    }()
+
+    static let isTranslocatedOrDiskImage: Bool = {
+        let path = Bundle.main.bundleURL.standardizedFileURL.path
+        return path.hasPrefix("/Volumes/") || path.contains("/AppTranslocation/")
     }()
 
     static let diaryHome: URL = {
@@ -104,6 +116,54 @@ enum DiaryEnvironment {
             ?? ""
     }
 
+    static func processEnvironment() -> [String: String] {
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = searchPaths.joined(separator: ":")
+        if FileManager.default.isExecutableFile(atPath: bundledAgentsViewPath) {
+            environment["DIARY_AGENTSVIEW_BINARY"] = bundledAgentsViewPath
+        }
+        return environment
+    }
+
+    static func runScheduled() -> Int32 {
+        guard let command = engineCommand() else {
+            FileHandle.standardError.write(
+                Data("Bitácora's bundled engine or Python 3 was not found.\n".utf8)
+            )
+            return 1
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: command.binary)
+        process.arguments = command.prefix + ["--config", configURL.path, "--scheduled"]
+        process.currentDirectoryURL = URL(fileURLWithPath: runtimePath)
+        process.environment = processEnvironment()
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.standardOutput
+        process.standardError = FileHandle.standardError
+
+        signal(SIGTERM, SIG_IGN)
+        signal(SIGINT, SIG_IGN)
+        let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+        let intSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
+        termSource.setEventHandler { if process.isRunning { process.terminate() } }
+        intSource.setEventHandler { if process.isRunning { process.interrupt() } }
+        termSource.resume()
+        intSource.resume()
+        defer {
+            termSource.cancel()
+            intSource.cancel()
+        }
+
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus
+        } catch {
+            FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+            return 1
+        }
+    }
+
     static func execute(_ binary: String, _ arguments: [String]) -> ProcessResult {
         let process = Process()
         let stdoutPipe = Pipe()
@@ -111,12 +171,7 @@ enum DiaryEnvironment {
         process.executableURL = URL(fileURLWithPath: binary)
         process.arguments = arguments
         process.currentDirectoryURL = URL(fileURLWithPath: runtimePath)
-        var environment = ProcessInfo.processInfo.environment
-        environment["PATH"] = searchPaths.joined(separator: ":")
-        if FileManager.default.isExecutableFile(atPath: bundledAgentsViewPath) {
-            environment["DIARY_AGENTSVIEW_BINARY"] = bundledAgentsViewPath
-        }
-        process.environment = environment
+        process.environment = processEnvironment()
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
         do {

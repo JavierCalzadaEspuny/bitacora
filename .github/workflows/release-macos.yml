@@ -55,7 +55,7 @@ jobs:
           if [ -n "$APPLE_ID" ]; then
             xcrun notarytool store-credentials diary-notary --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
           fi
-      - name: Build app and Homebrew archive
+      - name: Build app and disk image
         env:
           DIARY_BUILD_NUMBER: ${{ github.run_number }}
           APPLE_DEVELOPER_IDENTITY: ${{ vars.APPLE_DEVELOPER_IDENTITY }}
@@ -64,7 +64,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: bitacora-macos-arm64
-          path: build/bitacora-macos-arm64.zip
+          path: build/bitacora-macos-arm64.dmg
           if-no-files-found: error
 
   publish:
@@ -81,4 +81,4 @@ jobs:
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create --repo "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" release/bitacora-macos-arm64.zip --title "$GITHUB_REF_NAME" --generate-notes
+        run: gh release create --repo "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" release/bitacora-macos-arm64.dmg --title "$GITHUB_REF_NAME" --generate-notes

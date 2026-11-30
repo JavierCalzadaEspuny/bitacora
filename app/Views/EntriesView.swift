@@ -24,7 +24,16 @@ struct EntriesView: View {
 
     var body: some View {
         Group {
-            if store.entries.isEmpty && !store.loadingEntries {
+            if let error = store.entriesError, !store.loadingEntries {
+                ContentUnavailableView {
+                    Label("Could Not Read Diaries", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text("\((store.output as NSString).abbreviatingWithTildeInPath): \(error)")
+                } actions: {
+                    Button("Try Again") { store.refreshEntries() }
+                    Button("Open Settings") { openSettings() }
+                }
+            } else if store.entries.isEmpty && !store.loadingEntries {
                 ContentUnavailableView {
                     Label("No Diary Entries Yet", systemImage: "book.closed")
                 } description: {
@@ -57,7 +66,9 @@ struct EntriesView: View {
             }
         }
         .onAppear {
-            store.refreshEntries()
+            if store.entriesLoaded {
+                store.refreshEntries()
+            }
             if selectedEntryID == nil {
                 selectedEntryID = store.entries.first?.id
             }
@@ -156,7 +167,8 @@ struct EntriesView: View {
                     }
                 } else {
                     ScrollView {
-                        MarkdownDocumentView(source: markdownContent)
+                        Text(verbatim: markdownContent)
+                            .lineSpacing(4)
                             .frame(maxWidth: 740, alignment: .leading)
                             .padding(24)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -187,165 +199,4 @@ struct EntriesView: View {
             )
         }
     }
-}
-
-private struct MarkdownDocumentView: View {
-    let source: String
-
-    private var blocks: [MarkdownBlock] {
-        var result: [MarkdownBlock] = []
-        let lines = source.components(separatedBy: .newlines)
-        var paragraphBuffer: [String] = []
-        var codeBuffer: [String] = []
-        var inCodeFence = false
-
-        func flushParagraph() {
-            guard !paragraphBuffer.isEmpty else { return }
-            let joined = paragraphBuffer.joined(separator: "\n")
-            result.append(MarkdownBlock(id: result.count, kind: .paragraph(joined)))
-            paragraphBuffer.removeAll()
-        }
-
-        for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") {
-                if inCodeFence {
-                    result.append(MarkdownBlock(id: result.count, kind: .codeBlock(codeBuffer.joined(separator: "\n"))))
-                    codeBuffer.removeAll()
-                    inCodeFence = false
-                } else {
-                    flushParagraph()
-                    inCodeFence = true
-                }
-                continue
-            }
-            if inCodeFence {
-                codeBuffer.append(line)
-                continue
-            }
-
-            if trimmed.isEmpty {
-                flushParagraph()
-            } else if let (level, heading) = parseHeading(trimmed) {
-                flushParagraph()
-                result.append(MarkdownBlock(id: result.count, kind: .heading(level, heading)))
-            } else if trimmed == "---" || trimmed == "***" {
-                flushParagraph()
-                result.append(MarkdownBlock(id: result.count, kind: .divider))
-            } else if trimmed.hasPrefix("> ") {
-                flushParagraph()
-                result.append(MarkdownBlock(id: result.count, kind: .quote(String(trimmed.dropFirst(2)))))
-            } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
-                flushParagraph()
-                result.append(MarkdownBlock(id: result.count, kind: .bullet(String(trimmed.dropFirst(2)))))
-            } else if let (marker, body) = parseOrderedListItem(trimmed) {
-                flushParagraph()
-                result.append(MarkdownBlock(id: result.count, kind: .ordered(marker, body)))
-            } else {
-                paragraphBuffer.append(line)
-            }
-        }
-        if inCodeFence {
-            result.append(MarkdownBlock(id: result.count, kind: .codeBlock(codeBuffer.joined(separator: "\n"))))
-        }
-        flushParagraph()
-        return result
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(blocks) { block in
-                switch block.kind {
-                case .heading(let level, let text):
-                    inlineMarkdown(text)
-                        .font(level == 1 ? .title.bold() : level == 2 ? .title2.bold() : level == 3 ? .title3.bold() : .headline)
-                        .padding(.top, level == 1 ? 4 : 8)
-                case .bullet(let text):
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("•")
-                            .foregroundStyle(.secondary)
-                        inlineMarkdown(text)
-                            .lineSpacing(4)
-                    }
-                    .padding(.leading, 8)
-                case .ordered(let marker, let text):
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(marker)
-                            .font(.callout.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        inlineMarkdown(text)
-                            .lineSpacing(4)
-                    }
-                    .padding(.leading, 8)
-                case .quote(let text):
-                    HStack(alignment: .top, spacing: 10) {
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(.tertiary)
-                            .frame(width: 3)
-                        inlineMarkdown(text)
-                            .foregroundStyle(.secondary)
-                            .lineSpacing(4)
-                    }
-                    .padding(.vertical, 2)
-                case .codeBlock(let code):
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        Text(verbatim: code)
-                            .font(.system(.callout, design: .monospaced))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(12)
-                    .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
-                case .paragraph(let text):
-                    inlineMarkdown(text)
-                        .lineSpacing(4)
-                case .divider:
-                    Divider()
-                        .padding(.vertical, 4)
-                }
-            }
-        }
-    }
-
-    private func parseHeading(_ line: String) -> (Int, String)? {
-        let hashes = line.prefix { $0 == "#" }
-        guard (1...6).contains(hashes.count) else { return nil }
-        let rest = line.dropFirst(hashes.count)
-        guard rest.first == " " else { return nil }
-        return (hashes.count, String(rest.dropFirst()))
-    }
-
-    private func parseOrderedListItem(_ line: String) -> (String, String)? {
-        guard let dotIndex = line.firstIndex(of: ".") else { return nil }
-        let prefix = line[..<dotIndex]
-        guard !prefix.isEmpty, prefix.allSatisfy(\.isNumber) else { return nil }
-        let afterDot = line.index(after: dotIndex)
-        guard afterDot < line.endIndex, line[afterDot] == " " else { return nil }
-        let body = String(line[line.index(after: afterDot)...])
-        return ("\(prefix).", body)
-    }
-
-    private func inlineMarkdown(_ text: String) -> Text {
-        if let attributed = try? AttributedString(
-            markdown: text,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) {
-            return Text(attributed)
-        }
-        return Text(verbatim: text)
-    }
-}
-
-private struct MarkdownBlock: Identifiable {
-    enum Kind {
-        case heading(Int, String)
-        case bullet(String)
-        case ordered(String, String)
-        case quote(String)
-        case codeBlock(String)
-        case paragraph(String)
-        case divider
-    }
-
-    let id: Int
-    let kind: Kind
 }

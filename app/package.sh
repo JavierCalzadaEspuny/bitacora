@@ -6,7 +6,12 @@ if [ "$(uname -m)" != "arm64" ]; then
     exit 2
 fi
 python="${PYTHON:-python3}"
+if ! "$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+    echo "Python 3.11 or later is required; set PYTHON to a compatible interpreter." >&2
+    exit 1
+fi
 build_number="${DIARY_BUILD_NUMBER:-1}"
+build_dir="${DIARY_BUILD_DIR:-$project_dir/build}"
 agentsview_tmp="$(mktemp -d -t diary-agentsview)"
 trap 'rm -rf "$agentsview_tmp"' EXIT
 if [ -n "${DIARY_AGENTSVIEW_SOURCE:-}" ]; then
@@ -43,37 +48,38 @@ if ! "$python" -m PyInstaller --version >/dev/null 2>&1; then
     echo "PyInstaller is required. Install it with: python3 -m pip install 'pyinstaller>=6,<7'." >&2
     exit 1
 fi
-engine_dir="$project_dir/build/engine-dist"
-rm -rf "$engine_dir" "$project_dir/build/engine-work"
+engine_dir="$build_dir/engine-dist"
+rm -rf "$engine_dir" "$build_dir/engine-work"
 "$python" -m PyInstaller \
-    --noconfirm --clean --onefile \
+    --noconfirm --clean --onedir \
     --name diary-engine \
     --target-architecture arm64 \
     --distpath "$engine_dir" \
-    --workpath "$project_dir/build/engine-work" \
-    --specpath "$project_dir/build/engine-spec" \
+    --workpath "$build_dir/engine-work" \
+    --specpath "$build_dir/engine-spec" \
     --add-data "$project_dir/INSTRUCTIONS.md:." \
     "$project_dir/tools/run_diary.py"
+APPLE_DEVELOPER_IDENTITY="${APPLE_DEVELOPER_IDENTITY:-}" \
+DIARY_BUILD_DIR="$build_dir" \
 DIARY_ENGINE_SOURCE="$engine_dir/diary-engine" \
 DIARY_AGENTSVIEW_SOURCE="$agentsview_binary" \
 DIARY_BUILD_NUMBER="$build_number" \
     "$project_dir/app/build.sh"
 
+app="$build_dir/Bitácora.app"
+staging="$agentsview_tmp/dmg"
+mkdir -p "$staging"
+ditto "$app" "$staging/Bitácora.app"
+ln -s /Applications "$staging/Applications"
+dmg="$build_dir/bitacora-macos-arm64.dmg"
+rm -f "$dmg"
+hdiutil create -volname "Bitácora" -srcfolder "$staging" -ov -format UDZO "$dmg"
 if [ -n "${APPLE_DEVELOPER_IDENTITY:-}" ]; then
-    codesign --force --deep --options runtime --timestamp \
-        --sign "$APPLE_DEVELOPER_IDENTITY" "$project_dir/build/Bitácora.app"
-    codesign --verify --deep --strict --verbose=2 "$project_dir/build/Bitácora.app"
+    codesign --force --timestamp --sign "$APPLE_DEVELOPER_IDENTITY" "$dmg"
 fi
-
-app="$project_dir/build/Bitácora.app"
-archive="$project_dir/build/bitacora-macos-arm64.zip"
-rm -f "$archive"
-ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
 if [ -n "${DIARY_NOTARY_PROFILE:-}" ]; then
-    xcrun notarytool submit "$archive" --keychain-profile "$DIARY_NOTARY_PROFILE" --wait
-    xcrun stapler staple "$app"
-    xcrun stapler validate "$app"
-    rm -f "$archive"
-    ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
+    xcrun notarytool submit "$dmg" --keychain-profile "$DIARY_NOTARY_PROFILE" --wait
+    xcrun stapler staple "$dmg"
+    xcrun stapler validate "$dmg"
 fi
-echo "Created $archive"
+echo "Created $dmg"

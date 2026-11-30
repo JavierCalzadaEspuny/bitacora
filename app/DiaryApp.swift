@@ -1,7 +1,19 @@
+import Darwin
 import SwiftUI
 
 @main
 struct DiaryApp: App {
+    static func main() {
+        if CommandLine.arguments.dropFirst().first == "--run-scheduled" {
+            exit(DiaryEnvironment.runScheduled())
+        }
+        launchUI(Self.self)
+    }
+
+    private static func launchUI<A: App>(_ app: A.Type) {
+        A.main()
+    }
+
     @State private var store = DiaryStore()
     @State private var selectedSection: AppSection = .entries
     @AppStorage("appearance") private var appearance = AppAppearance.system

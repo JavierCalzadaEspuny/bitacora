@@ -3,6 +3,7 @@ import Foundation
 enum LaunchAgentManager {
     private static var domain: String { "gui/\(getuid())" }
     private static var service: String { "\(domain)/com.diary.daily" }
+    private static let legacyBinURL = DiaryEnvironment.diaryHome.appendingPathComponent("bin", isDirectory: true)
 
     static func isScheduled() -> Bool {
         DiaryEnvironment.execute("/bin/launchctl", ["print", service]).code == 0
@@ -30,6 +31,13 @@ enum LaunchAgentManager {
                 : nil
 
             try fm.createDirectory(at: DiaryEnvironment.logsURL, withIntermediateDirectories: true)
+
+            if let plistData, wasLoaded, oldAgent == plistData {
+                try persistConfiguration(configuration, customInstructions: customInstructions)
+                try? fm.removeItem(at: legacyBinURL)
+                return "Bitácora will run daily at \(String(format: "%02d:%02d", hour, minute)) in \(configuration.timezone)."
+            }
+
             try fm.createDirectory(
                 at: DiaryEnvironment.agentURL.deletingLastPathComponent(),
                 withIntermediateDirectories: true
@@ -65,11 +73,13 @@ enum LaunchAgentManager {
                 }
                 loadedNew = true
                 try plistData.write(to: DiaryEnvironment.agentURL, options: .atomic)
+                try? fm.removeItem(at: legacyBinURL)
                 return "Bitácora will run daily at \(String(format: "%02d:%02d", hour, minute)) in \(configuration.timezone)."
             } else {
                 if fm.fileExists(atPath: DiaryEnvironment.agentURL.path) {
                     try fm.removeItem(at: DiaryEnvironment.agentURL)
                 }
+                try? fm.removeItem(at: legacyBinURL)
                 return "The daily schedule is off."
             }
         } catch {
@@ -118,29 +128,28 @@ enum LaunchAgentManager {
         guard let command = engineCommand else {
             throw SettingsError.message("Bitácora's bundled engine or Python 3 was not found.")
         }
-        var executable = command.binary
         var environment = ["PATH": DiaryEnvironment.searchPaths.joined(separator: ":")]
+        let programArguments: [String]
 
-        if command.prefix.isEmpty {
-            executable = try installBinary(
-                from: command.binary,
-                named: "diary-engine",
-                failureMessage: "Could not install the scheduled diary engine."
-            )
-        }
-        if FileManager.default.isExecutableFile(atPath: DiaryEnvironment.bundledAgentsViewPath) {
-            environment["DIARY_AGENTSVIEW_BINARY"] = try installBinary(
-                from: DiaryEnvironment.bundledAgentsViewPath,
-                named: "agentsview",
-                failureMessage: "Could not install Bitácora's AgentsView."
-            )
+        if Bundle.main.bundleURL.pathExtension == "app",
+           let appExecutable = Bundle.main.executableURL,
+           FileManager.default.isExecutableFile(atPath: appExecutable.path) {
+            programArguments = [appExecutable.path, "--run-scheduled"]
+        } else {
+            if FileManager.default.isExecutableFile(atPath: DiaryEnvironment.bundledAgentsViewPath) {
+                environment["DIARY_AGENTSVIEW_BINARY"] = DiaryEnvironment.bundledAgentsViewPath
+            }
+            programArguments = [command.binary] + command.prefix + [
+                "--config", DiaryEnvironment.configURL.path, "--scheduled",
+            ]
         }
 
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.diary.app"
         let plist: [String: Any] = [
             "Label": "com.diary.daily",
-            "ProgramArguments": [executable] + command.prefix + [
-                "--config", DiaryEnvironment.configURL.path, "--scheduled",
-            ],
+            "AssociatedBundleIdentifiers": [bundleID],
+            "ProcessType": "Background",
+            "ProgramArguments": programArguments,
             "EnvironmentVariables": environment,
             "StartCalendarInterval": ["Hour": hour, "Minute": minute],
             "RunAtLoad": true,
@@ -148,23 +157,6 @@ enum LaunchAgentManager {
             "StandardErrorPath": DiaryEnvironment.logsURL.appendingPathComponent("daily-error.log").path,
         ]
         return try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
-    }
-
-    private static func installBinary(
-        from sourcePath: String,
-        named name: String,
-        failureMessage: String
-    ) throws -> String {
-        let directory = DiaryEnvironment.diaryHome.appendingPathComponent("bin", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let destination = directory.appendingPathComponent(name)
-        let staging = directory.appendingPathComponent(".\(name)-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: staging) }
-        try FileManager.default.copyItem(at: URL(fileURLWithPath: sourcePath), to: staging)
-        guard rename(staging.path, destination.path) == 0 else {
-            throw SettingsError.message(failureMessage)
-        }
-        return destination.path
     }
 
     private static func rollback(

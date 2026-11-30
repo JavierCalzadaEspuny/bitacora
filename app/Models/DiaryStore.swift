@@ -37,6 +37,8 @@ final class DiaryStore {
     private(set) var providersLoaded = false
     private(set) var providerDetectionError: String?
     private(set) var entries: [DiaryEntry] = []
+    private(set) var entriesLoaded = false
+    private(set) var entriesError: String?
     private(set) var loadingEntries = false
     private(set) var lastRun: LastRunRecord?
     private(set) var working = false
@@ -50,7 +52,7 @@ final class DiaryStore {
         timezone: "", output: "", archive: "", instructions: "",
         useDefaultInstructions: true, scheduled: false
     )
-    private var entriesTask: Task<[DiaryEntry]?, Never>?
+    private var entriesTask: Task<([DiaryEntry], String?)?, Never>?
     private var providersTask: Task<Void, Never>?
 
     init() {
@@ -73,6 +75,12 @@ final class DiaryStore {
                 minute = Int(parts[1]) ?? 0
             }
             useDefaultInstructions = config.instructionsFile.isEmpty
+            if !config.instructionsFile.isEmpty {
+                let customURL = URL(fileURLWithPath: (config.instructionsFile as NSString).expandingTildeInPath)
+                if let customText = try? String(contentsOf: customURL, encoding: .utf8) {
+                    instructions = customText
+                }
+            }
         } else if let data = try? Data(contentsOf: DiaryEnvironment.agentURL),
                   let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
                   let args = plist["ProgramArguments"] as? [String] {
@@ -93,6 +101,14 @@ final class DiaryStore {
         }
 
         savedSnapshot = currentSnapshot
+
+        if DiaryEnvironment.isTranslocatedOrDiskImage {
+            notice = StatusNotice(
+                kind: .info,
+                title: "Move Bitácora to Applications",
+                detail: "Drag Bitácora into Applications and reopen it from there so macOS remembers your permissions and daily schedule."
+            )
+        }
     }
 
     var currentSnapshot: Snapshot {
@@ -246,19 +262,29 @@ final class DiaryStore {
         let expanded = (output as NSString).expandingTildeInPath
         guard !expanded.isEmpty else {
             entries = []
+            entriesError = nil
+            entriesLoaded = true
             loadingEntries = false
             return
         }
         loadingEntries = true
         let folderURL = URL(fileURLWithPath: expanded, isDirectory: true)
-        let task = Task.detached(priority: .userInitiated) { () -> [DiaryEntry]? in
+        let task = Task.detached(priority: .userInitiated) { () -> ([DiaryEntry], String?)? in
             let fm = FileManager.default
-            guard let urls = try? fm.contentsOfDirectory(
-                at: folderURL,
-                includingPropertiesForKeys: [.fileSizeKey],
-                options: [.skipsHiddenFiles]
-            ) else {
-                return Task.isCancelled ? nil : []
+            let urls: [URL]
+            do {
+                urls = try fm.contentsOfDirectory(
+                    at: folderURL,
+                    includingPropertiesForKeys: [.fileSizeKey],
+                    options: [.skipsHiddenFiles]
+                )
+            } catch {
+                guard !Task.isCancelled else { return nil }
+                let nsError = error as NSError
+                if nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileReadNoSuchFileError {
+                    return ([], nil)
+                }
+                return ([], error.localizedDescription)
             }
 
             let formatter = DateFormatter()
@@ -269,7 +295,8 @@ final class DiaryStore {
             let parsed: [DiaryEntry] = urls.compactMap { url in
                 guard url.pathExtension.lowercased() == "md" else { return nil }
                 let stem = url.deletingPathExtension().lastPathComponent
-                guard let parsedDate = formatter.date(from: stem) else { return nil }
+                guard let parsedDate = formatter.date(from: stem),
+                      formatter.string(from: parsedDate) == stem else { return nil }
                 let values = try? url.resourceValues(forKeys: [.fileSizeKey])
                 return DiaryEntry(
                     id: stem,
@@ -280,16 +307,21 @@ final class DiaryStore {
             }
             .sorted { $0.id > $1.id }
 
-            return Task.isCancelled ? nil : parsed
+            return Task.isCancelled ? nil : (parsed, nil)
         }
         entriesTask = task
-        if let parsed = await task.value {
+        if let (parsed, error) = await task.value {
             entries = parsed
+            entriesError = error
+            entriesLoaded = true
             loadingEntries = false
         }
     }
 
     func validate(forSchedule: Bool, forGeneration: Bool = false) throws {
+        if forSchedule && DiaryEnvironment.isTranslocatedOrDiskImage {
+            throw SettingsError.message("Move Bitácora to Applications and reopen it before enabling the daily schedule.")
+        }
         if forSchedule || forGeneration {
             guard let selected = selectedProvider else {
                 throw SettingsError.message("Choose an agent before generating or scheduling a diary.")

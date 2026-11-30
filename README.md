@@ -7,6 +7,12 @@
 <p align="center">Your conversations, remembered.</p>
 
 <p align="center">
+  <a href="https://github.com/JavierCalzadaEspuny/bitacora/releases/latest/download/bitacora-macos-arm64.dmg">
+    <img src="https://img.shields.io/badge/Download_for_macOS-Apple_Silicon_(.dmg)-0A84FF?style=for-the-badge&logo=apple&logoColor=white" alt="Download Bitácora for macOS (Apple Silicon .dmg)" />
+  </a>
+</p>
+
+<p align="center">
   <img src="assets/screenshot.png" alt="Bitácora macOS app showing the Entries split view" width="840" />
 </p>
 
@@ -23,15 +29,12 @@ customize them, and save entries to a folder you choose.
 
 ## Install the macOS app
 
-Install with [Homebrew](https://brew.sh/):
+**[Download Bitácora for macOS (Apple Silicon `.dmg`)](https://github.com/JavierCalzadaEspuny/bitacora/releases/latest/download/bitacora-macos-arm64.dmg)**
 
-```sh
-brew tap JavierCalzadaEspuny/bitacora https://github.com/JavierCalzadaEspuny/bitacora.git
-brew trust --cask JavierCalzadaEspuny/bitacora/bitacora
-brew install --cask JavierCalzadaEspuny/bitacora/bitacora
-```
+1. Open `bitacora-macos-arm64.dmg` and drag **Bitácora** into **Applications**.
+2. Open **Bitácora** from **Applications** or Spotlight (do not run it directly from the mounted disk image so macOS saves your folder permissions and daily schedule). It requires Apple silicon and macOS 14 or later.
+3. If macOS blocks an unnotarized build on first launch, click **Done**, open **System Settings → Privacy & Security**, and choose **Open Anyway**.
 
-Open Bitácora from Applications. It requires Apple silicon and macOS 14 or later.
 The app bundles its own Bitácora engine and AgentsView 0.48.0; neither Python nor
 a separate AgentsView install is needed. You do need to install and sign in to
 at least one provider CLI: Codex, Claude Code, Antigravity, or DeepSeek Harness.
@@ -60,8 +63,8 @@ is sent only to the provider CLI you choose for generation. Bitácora does not
 upload conversation data to GitHub. For provider-specific isolation details and
 manual CLI use, see the [CLI guide](docs/cli.md).
 
-macOS may block an unsigned or unnotarized build on first launch. See the
-[release instructions](docs/releasing.md) for signing and notarization.
+If macOS blocks an unnotarized build on first launch, open **System Settings →
+Privacy & Security** and choose **Open Anyway** after attempting to open it.
 
 ## Build from source
 
@@ -81,12 +84,11 @@ source checkout, system Python, and an AgentsView binary already on your Mac.
 
 Bitácora's version is kept in [`VERSION`](VERSION). Release tags use the format
 `vMAJOR.MINOR.PATCH` and must match `VERSION`; pushing a tag triggers GitHub
-Actions to build and publish the Apple silicon archive used by the Homebrew
-cask. See the [release instructions](docs/releasing.md).
+Actions to build and publish the Apple silicon disk image. See the [release instructions](docs/releasing.md).
 
 ## Guides
 
-- [Command-line use, providers, and manual scheduling](docs/cli.md)
+- [Command-line use and providers](docs/cli.md)
 - [Default diary instructions](INSTRUCTIONS.md)
 - [Release & packaging guide](docs/releasing.md)
 
