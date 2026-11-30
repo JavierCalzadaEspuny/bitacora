@@ -42,7 +42,7 @@ enum AppSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .entries: "Entries"
-        case .explore: "Explore Days"
+        case .explore: "Days"
         }
     }
 }

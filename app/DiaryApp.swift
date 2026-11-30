@@ -54,7 +54,7 @@ struct DiaryApp: App {
 
                 Button("Entries") { selectedSection = .entries }
                     .keyboardShortcut("1", modifiers: .command)
-                Button("Explore Days") { selectedSection = .explore }
+                Button("Days") { selectedSection = .explore }
                     .keyboardShortcut("2", modifiers: .command)
             }
         }

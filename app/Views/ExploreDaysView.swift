@@ -79,13 +79,13 @@ struct ExploreDaysView: View {
             previewTask?.cancel()
             previewTask = nil
         }
-        .alert("Replace Existing Entry?", isPresented: $confirmingReplacement) {
+        .alert("Replace existing entry?", isPresented: $confirmingReplacement) {
             Button("Cancel", role: .cancel) { }
-            Button("Generate Again") {
+            Button("Replace", role: .destructive) {
                 store.generate(date: dateKey, replace: true)
             }
         } message: {
-            Text("An entry already exists for this day. A backup will be saved before it is replaced.")
+            Text("An entry already exists for this day.")
         }
     }
 
@@ -120,11 +120,12 @@ struct ExploreDaysView: View {
             Spacer()
 
             Button(
-                preview == nil ? "Check Conversations" : "Refresh",
+                preview == nil ? "Check" : "Refresh",
                 systemImage: "arrow.clockwise",
                 action: checkDay
             )
             .disabled(checking || store.working)
+            .help("Check conversations for the selected day")
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
@@ -231,7 +232,6 @@ struct ExploreDaysView: View {
                 }
             }
             .buttonStyle(.borderedProminent)
-            .tint(entryExists ? .secondary : .accentColor)
             .disabled(checking || store.working || (!entryExists && preview?.conversations == 0))
         }
         .padding(.horizontal, 20)
