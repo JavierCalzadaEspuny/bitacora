@@ -12,13 +12,15 @@ them, and save entries to a folder you choose.
 
 ## Install the macOS app
 
-Download the prebuilt disk image for your Mac from this repository's
-[GitHub Releases](../../releases/latest):
+Install with [Homebrew](https://brew.sh/):
 
-- `bitacora-macos-arm64.dmg` for Apple silicon.
-- `bitacora-macos-x86_64.dmg` for Intel.
+```sh
+brew tap JavierCalzadaEspuny/bitacora https://github.com/JavierCalzadaEspuny/bitacora.git
+brew trust --cask JavierCalzadaEspuny/bitacora/bitacora
+brew install --cask JavierCalzadaEspuny/bitacora/bitacora
+```
 
-Open the image and drag Bitácora to Applications. Bitácora supports macOS 14 or later.
+Open Bitácora from Applications. It requires Apple silicon and macOS 14 or later.
 The app bundles its own Bitácora engine and AgentsView 0.48.0; neither Python nor
 a separate AgentsView install is needed. You do need to install and sign in to
 at least one provider CLI: Codex, Claude Code, Antigravity, or DeepSeek Harness.
@@ -47,7 +49,7 @@ macOS may block an unsigned or unnotarized build on first launch. See the
 ## Build from source
 
 The repository download contains source code. To build the app locally, clone
-the repository from GitHub, then install Go 1.27.4 or later, Python 3.11
+the repository on an Apple silicon Mac, then install Go 1.27.4 or later, Python 3.11
 or later, PyInstaller, and Apple's command-line developer tools. From the
 checkout, run:
 
@@ -64,8 +66,8 @@ To make that development build searchable in Spotlight, move
 `build/Bitácora.app` into Applications and open it once.
 
 Bitácora's version is kept in [`VERSION`](VERSION). A release tag must match it,
-using the format `vMAJOR.MINOR.PATCH`; GitHub Actions builds both Mac
-architectures and publishes the disk images. See
+using the format `vMAJOR.MINOR.PATCH`; GitHub Actions builds and publishes the Apple
+silicon archive used by the Homebrew cask. See
 [release instructions](docs/releasing.md).
 
 ## Other guides

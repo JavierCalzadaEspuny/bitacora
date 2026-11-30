@@ -10,18 +10,8 @@ permissions:
 
 jobs:
   build:
-    name: Build ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-15
-            python_arch: arm64
-          - arch: x86_64
-            runner: macos-15-intel
-            python_arch: x64
+    name: Build Apple silicon installer
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Validate release version
@@ -30,7 +20,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-          architecture: ${{ matrix.python_arch }}
+          architecture: arm64
       - uses: actions/setup-go@v5
         with:
           go-version: "1.27.4"
@@ -65,17 +55,16 @@ jobs:
           if [ -n "$APPLE_ID" ]; then
             xcrun notarytool store-credentials diary-notary --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
           fi
-      - name: Build app and disk image
+      - name: Build app and Homebrew archive
         env:
-          DIARY_ARCH: ${{ matrix.arch }}
           DIARY_BUILD_NUMBER: ${{ github.run_number }}
           APPLE_DEVELOPER_IDENTITY: ${{ vars.APPLE_DEVELOPER_IDENTITY }}
           DIARY_NOTARY_PROFILE: ${{ vars.APPLE_DEVELOPER_IDENTITY != '' && secrets.APPLE_ID != '' && 'diary-notary' || '' }}
         run: ./app/package.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: bitacora-macos-${{ matrix.arch }}
-          path: build/bitacora-macos-${{ matrix.arch }}.dmg
+          name: bitacora-macos-arm64
+          path: build/bitacora-macos-arm64.zip
           if-no-files-found: error
 
   publish:
@@ -87,10 +76,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: bitacora-macos-*
+          name: bitacora-macos-arm64
           path: release
-          merge-multiple: true
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create --repo "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" release/*.dmg --title "$GITHUB_REF_NAME" --generate-notes
+        run: gh release create --repo "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" release/bitacora-macos-arm64.zip --title "$GITHUB_REF_NAME" --generate-notes

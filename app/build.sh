@@ -17,8 +17,7 @@ if [ -n "${DIARY_AGENTSVIEW_SOURCE:-}" ]; then
     cp "$project_dir/app/AGENTSVIEW-LICENSE.txt" "$app_dir/Contents/Resources/AGENTSVIEW-LICENSE.txt"
 fi
 cp "$project_dir/assets/Diary.icns" "$app_dir/Contents/Resources/Diary.icns"
-architecture="${DIARY_ARCH:-$(uname -m)}"
-swiftc -parse-as-library -O -target "${architecture}-apple-macosx14.0" \
+swiftc -parse-as-library -O -target "arm64-apple-macosx14.0" \
     "$project_dir/app/DiaryApp.swift" "$project_dir/app/DiarySettings.swift" \
     "$project_dir/app/DiarySchedule.swift" -o "$app_dir/Contents/MacOS/Diary"
 if [ -n "${DIARY_ENGINE_SOURCE:-}" ]; then

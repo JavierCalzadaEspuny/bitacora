@@ -1,10 +1,12 @@
 #!/bin/sh
 set -eu
 project_dir="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+if [ "$(uname -m)" != "arm64" ]; then
+    echo "Build Bitácora on Apple silicon in a native arm64 shell." >&2
+    exit 2
+fi
 python="${PYTHON:-python3}"
-architecture="${DIARY_ARCH:-$(uname -m)}"
 build_number="${DIARY_BUILD_NUMBER:-1}"
-case "$architecture" in arm64|x86_64) ;; *) echo "Unsupported Mac architecture: $architecture" >&2; exit 2 ;; esac
 agentsview_tmp="$(mktemp -d -t diary-agentsview)"
 trap 'rm -rf "$agentsview_tmp"' EXIT
 if [ -n "${DIARY_AGENTSVIEW_SOURCE:-}" ]; then
@@ -46,13 +48,12 @@ rm -rf "$engine_dir" "$project_dir/build/engine-work"
 "$python" -m PyInstaller \
     --noconfirm --clean --onefile \
     --name diary-engine \
-    --target-architecture "$architecture" \
+    --target-architecture arm64 \
     --distpath "$engine_dir" \
     --workpath "$project_dir/build/engine-work" \
     --specpath "$project_dir/build/engine-spec" \
     --add-data "$project_dir/INSTRUCTIONS.md:." \
     "$project_dir/tools/run_diary.py"
-DIARY_ARCH="$architecture" \
 DIARY_ENGINE_SOURCE="$engine_dir/diary-engine" \
 DIARY_AGENTSVIEW_SOURCE="$agentsview_binary" \
 DIARY_BUILD_NUMBER="$build_number" \
@@ -64,20 +65,15 @@ if [ -n "${APPLE_DEVELOPER_IDENTITY:-}" ]; then
     codesign --verify --deep --strict --verbose=2 "$project_dir/build/Bitácora.app"
 fi
 
-staging="$project_dir/build/dmg-staging"
-rm -rf "$staging"
-mkdir -p "$staging"
-cp -R "$project_dir/build/Bitácora.app" "$staging/Bitácora.app"
-ln -s /Applications "$staging/Applications"
-dmg="$project_dir/build/bitacora-macos-$architecture.dmg"
-rm -f "$dmg"
-hdiutil create -volname Bitácora -srcfolder "$staging" -ov -format UDZO "$dmg" >/dev/null
-if [ -n "${APPLE_DEVELOPER_IDENTITY:-}" ]; then
-    codesign --force --timestamp --sign "$APPLE_DEVELOPER_IDENTITY" "$dmg"
-fi
+app="$project_dir/build/Bitácora.app"
+archive="$project_dir/build/bitacora-macos-arm64.zip"
+rm -f "$archive"
+ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
 if [ -n "${DIARY_NOTARY_PROFILE:-}" ]; then
-    xcrun notarytool submit "$dmg" --keychain-profile "$DIARY_NOTARY_PROFILE" --wait
-    xcrun stapler staple "$dmg"
-    xcrun stapler validate "$dmg"
+    xcrun notarytool submit "$archive" --keychain-profile "$DIARY_NOTARY_PROFILE" --wait
+    xcrun stapler staple "$app"
+    xcrun stapler validate "$app"
+    rm -f "$archive"
+    ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
 fi
-echo "Created $dmg"
+echo "Created $archive"
