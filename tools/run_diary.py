@@ -2,6 +2,8 @@
 
 import argparse
 import ctypes
+import contextlib
+import io
 import fcntl
 import json
 import os
@@ -12,19 +14,20 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
+from typing import NamedTuple
 
 from export_day import (
     DATA_HOME, PROJECT, RUNS_DIR, DiaryError, add_selection_arguments,
-    day_boundary, export_day, latest_closed_day,
+    day_boundary, export_day, latest_closed_day, parse_day_start, parse_timezone,
 )
 
-PROVIDERS = ("codex", "claude", "agy")
+PROVIDERS = ("codex", "claude", "agy", "dsh")
 VERIFIED_PROVIDERS = DATA_HOME / "verified-providers"
 AGENT_TIMEOUT = 3600
 RENAME_EXCL = 0x00000004  # macOS <sys/stdio.h>
 
 
-def stage_day(workspace: Path, data: dict) -> str:
+def stage_day(workspace: Path, data: dict, instructions_file: Path) -> str:
     entries = []
     for number, thread in enumerate(data["conversations"], start=1):
         file = workspace / f"conversation-{number}.json"
@@ -44,7 +47,7 @@ def stage_day(workspace: Path, data: dict) -> str:
     index = {**data, "conversations": entries}
     index_path = workspace / "index.json"
     index_path.write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    instructions = (PROJECT / "INSTRUCTIONS.md").read_text(encoding="utf-8")
+    instructions = instructions_file.expanduser().read_text(encoding="utf-8")
     return (
         f"Write the final Markdown diary using the rules below. Open {index_path} first. "
         "Read every conversation file listed there. File paths are relative to the index. "
@@ -57,7 +60,8 @@ def stage_day(workspace: Path, data: dict) -> str:
     )
 
 
-def run_agent(provider: str, workspace: Path, prompt: str) -> str:
+def run_agent(provider: str, workspace: Path, prompt: str, model: str | None = None,
+              effort: str | None = None) -> str:
     binary = shutil.which(provider)
     if not binary:
         raise DiaryError(f"Agent executable missing: {provider}")
@@ -84,7 +88,7 @@ def run_agent(provider: str, workspace: Path, prompt: str) -> str:
             "--settings", '{"permissions":{"blockReadsOutsideWorkingDirectories":true}}',
         ]
         input_prompt = prompt
-    else:
+    elif provider == "agy":
         profile = workspace / ".agents/agents/diary-reader.md"
         profile.parent.mkdir(parents=True)
         profile.write_text(
@@ -110,6 +114,46 @@ def run_agent(provider: str, workspace: Path, prompt: str) -> str:
             "--settings", json.dumps(settings), "--print", prompt,
         ]
         input_prompt = ""
+    else:
+        patch = [
+            {"id": name, "disabled": False}
+            for name in ("credentials", "authorization", "deepseek-account")
+        ]
+        patch += [
+            {"id": name, "disabled": True}
+            for name in ("tool-bash", "tool-pwsh", "tool-jobs", "tool-web",
+                         "tool-agent-team", "tool-subagent", "tool-subagent-fork",
+                         "tool-subagent-control", "tool-workflow", "session-telemetry-otel")
+        ]
+        model_config = {
+            "provider": "deepseek-account", "model": model or "deepseek-flash",
+        }
+        if effort:
+            model_config["reasoningEffort"] = effort
+        patch.append({"id": "agent-default-model", "config": model_config})
+        patch_path = workspace / "dsh-patch.json"
+        patch_path.write_text(json.dumps(patch), encoding="utf-8")
+        command = [
+            binary, "--profile", "headless", "--patch", str(patch_path),
+            "--permission-mode", "read-only", "--approval-policy", "never", "-",
+        ]
+        input_prompt = prompt
+
+    if model and provider != "dsh":
+        if provider == "codex":
+            command[command.index("exec") + 1:command.index("exec") + 1] = ["--model", model]
+        elif provider == "agy":
+            command[command.index("--print"):command.index("--print")] = ["--model", model]
+        else:
+            command.extend(["--model", model])
+
+    if effort and provider == "codex":
+        command[command.index("exec") + 1:command.index("exec") + 1] = [
+            "-c", "model_reasoning_effort=" + json.dumps(effort),
+        ]
+    elif effort and provider in {"claude", "agy"}:
+        position = command.index("--print") if provider == "agy" else len(command)
+        command[position:position] = ["--effort", effort]
 
     try:
         result = subprocess.run(command, cwd=workspace, input=input_prompt, text=True,
@@ -161,20 +205,50 @@ def publish(note: Path, response: str) -> None:
         pending.unlink(missing_ok=True)
 
 
-def run(argv: list[str] | None = None, now: datetime | None = None) -> int:
+class RunResult(NamedTuple):
+    code: int
+    state: str
+
+
+def run(argv: list[str] | None = None, now: datetime | None = None) -> RunResult:
     parser = argparse.ArgumentParser(description=__doc__)
     add_selection_arguments(parser)
     parser.add_argument("--provider", choices=PROVIDERS, default="codex")
+    parser.add_argument("--model", help="Model name accepted by the selected CLI")
+    parser.add_argument("--effort", help="Reasoning effort accepted by the selected model and CLI")
+    parser.add_argument("--instructions-file", type=Path,
+                        help="Diary instructions file (default: user override, then project default)")
     parser.add_argument("--output-dir", type=Path, default=Path.cwd(),
                         help="Directory for diary notes (default: current directory)")
     parser.add_argument("--scheduled", action="store_true", help="Apply the LaunchAgent timing and provider checks")
+    parser.add_argument("--config", type=Path, help="Read app settings from this JSON file")
     args = parser.parse_args(argv)
+    if args.config:
+        try:
+            config = json.loads(args.config.expanduser().read_text(encoding="utf-8"))
+            args.provider = config["provider"]
+            if args.provider not in PROVIDERS:
+                raise ValueError("Choose a supported agent")
+            args.model = config.get("model") or None
+            args.effort = config.get("effort") or None
+            args.day_start = parse_day_start(config["day_start"])
+            args.timezone = parse_timezone(config["timezone"])
+            args.output_dir = Path(config["output"])
+            args.agentsview_dir = Path(config["archive"])
+            args.instructions_file = Path(config["instructions_file"]) if config.get("instructions_file") else PROJECT / "INSTRUCTIONS.md"
+        except (OSError, ValueError, KeyError, TypeError, argparse.ArgumentTypeError) as error:
+            print(f"Invalid Diary configuration: {error}", file=sys.stderr)
+            return RunResult(1, "failed")
+    instructions_file = args.instructions_file
+    if instructions_file is None:
+        user_instructions = DATA_HOME / "INSTRUCTIONS.md"
+        instructions_file = user_instructions if user_instructions.is_file() else PROJECT / "INSTRUCTIONS.md"
 
     local = (now or datetime.now(UTC)).astimezone(args.timezone)
     if (args.scheduled and args.date is None
             and local.astimezone(UTC) < day_boundary(local.date(), args.day_start, args.timezone)):
         print("Waiting for the scheduled day boundary.")
-        return 0
+        return RunResult(0, "waiting")
     day = args.date or latest_closed_day(local, args.day_start, args.timezone)
     try:
         output = args.output_dir.expanduser().resolve()
@@ -186,7 +260,7 @@ def run(argv: list[str] | None = None, now: datetime | None = None) -> int:
             fcntl.flock(directory, fcntl.LOCK_EX)
             if note.exists() or note.is_symlink():
                 print(f"{day} already published at {note}")
-                return 0
+                return RunResult(0, "existing")
             if args.scheduled:
                 verified = (VERIFIED_PROVIDERS.read_text(encoding="utf-8").split()
                             if VERIFIED_PROVIDERS.is_file() else [])
@@ -200,12 +274,15 @@ def run(argv: list[str] | None = None, now: datetime | None = None) -> int:
             print(f"{day} {len(threads)} conversations, {messages} messages ({partial} partial conversations)",
                   flush=True)
             if not threads:
-                return 0
+                print("No conversations found for this day.")
+                return RunResult(0, "empty")
             runs = RUNS_DIR.resolve()
             runs.mkdir(mode=0o700, parents=True, exist_ok=True)
             with TemporaryDirectory(prefix="run-", dir=runs) as temporary:
                 workspace = Path(temporary)
-                response = run_agent(args.provider, workspace, stage_day(workspace, data))
+                response = run_agent(args.provider, workspace,
+                                     stage_day(workspace, data, instructions_file),
+                                     args.model, args.effort)
             if not response.strip():
                 raise DiaryError("Agent returned an empty response")
             missing = sum(
@@ -218,18 +295,62 @@ def run(argv: list[str] | None = None, now: datetime | None = None) -> int:
                 publish(note, response)
             except FileExistsError:
                 print(f"{day} already published at {note}")
+                return RunResult(0, "existing")
             else:
                 print(f"{day} published at {note}")
         finally:
             os.close(directory)
     except DiaryError as error:
         print(f"{day} failed. {error}", file=sys.stderr)
-        return 1
+        return RunResult(1, "failed")
     except (OSError, UnicodeError):
         print(f"{day} failed. Could not prepare inputs or publish the diary.", file=sys.stderr)
-        return 1
-    return 0
+        return RunResult(1, "failed")
+    return RunResult(0, "finished")
+
+
+def main() -> int:
+    if "-h" in sys.argv[1:] or "--help" in sys.argv[1:]:
+        return run().code
+    # The app reads a small status record; it never contains source conversations.
+    status_path = DATA_HOME / "last-run.json"
+    capture = io.StringIO()
+
+    class Tee:
+        def __init__(self, stream):
+            self.stream = stream
+
+        def write(self, value):
+            capture.write(value)
+            return self.stream.write(value)
+
+        def flush(self):
+            self.stream.flush()
+
+    def record(state: str, detail: str) -> None:
+        try:
+            status_path.parent.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=status_path.parent,
+                                    prefix=".last-run-", delete=False) as file:
+                pending = Path(file.name)
+                json.dump({"state": state, "detail": detail, "updated_at": datetime.now(UTC).isoformat(), "pid": str(os.getpid())}, file)
+            try:
+                os.replace(pending, status_path)
+            finally:
+                pending.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    record("running", "Creating diary")
+    result = RunResult(1, "failed")
+    try:
+        with contextlib.redirect_stdout(Tee(sys.stdout)), contextlib.redirect_stderr(Tee(sys.stderr)):
+            result = run()
+        return result.code
+    finally:
+        detail = capture.getvalue().strip() or ("Finished" if result.code == 0 else "Diary stopped unexpectedly")
+        record(result.state, detail[-4000:])
 
 
 if __name__ == "__main__":
-    sys.exit(run())
+    sys.exit(main())

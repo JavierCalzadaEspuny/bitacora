@@ -14,13 +14,14 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 MADRID = ZoneInfo("Europe/Madrid")
-DAY_START = time(5)
-PROJECT = Path(__file__).resolve().parents[1]
+DAY_START = time(0)
+PROJECT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
 DATA_HOME = Path.home() / "Library/Application Support/Diary"
 RUNS_DIR = DATA_HOME / "runs"
 AGENTS = (
     "codex", "claude", "claude-code", "claude-ai", "antigravity",
     "antigravity-cli", "gemini", "gemini-cli", "gemini-apps",
+    "deepseek-harness", "deepseek-tui",
 )
 
 
@@ -97,29 +98,53 @@ def collect(db: sqlite3.Connection, day: date, day_start: time = DAY_START,
 def add_selection_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--date", type=date.fromisoformat, help="Diary date (YYYY-MM-DD)")
     parser.add_argument("--day-start", type=parse_day_start, default=DAY_START,
-                        help="Day boundary in the selected time zone (HH:MM, default 05:00)")
+                        help="Day boundary in the selected time zone (HH:MM, default 00:00)")
     parser.add_argument("--timezone", type=parse_timezone, default=MADRID,
                         help="IANA time zone (default: Europe/Madrid)")
     parser.add_argument("--agentsview-dir", type=Path, default=Path(
-        os.environ.get("AGENTSVIEW_DATA_DIR", DATA_HOME / "agentsview")))
+        os.environ.get("AGENTSVIEW_DATA_DIR", Path.home() / ".agentsview")))
 
 
 def sync_archive(archive: Path) -> None:
-    binary = shutil.which("agentsview")
+    bundled = os.environ.get("DIARY_AGENTSVIEW_BINARY")
+    binary = bundled if bundled and os.access(bundled, os.X_OK) else None
+    if bundled and not binary:
+        raise DiaryError("Diary's bundled AgentsView is missing or cannot be executed")
+    binary = binary or shutil.which("agentsview")
     if not binary:
         binary = shutil.which(str(PROJECT / "data/bin/agentsview"))
     if not binary:
         raise DiaryError("AgentsView is required to sync the archive")
     try:
+        env = {**os.environ, "AGENTSVIEW_DATA_DIR": str(archive)}
+        if bundled and archive.resolve() == (DATA_HOME / "agentsview").resolve():
+            env["AGENTSVIEW_NO_DAEMON"] = "1"
+        elif bundled:
+            # A shared archive may already have a daemon from another installation.
+            # Avoid silently handing its database to a different AgentsView version.
+            status = subprocess.run([binary, "daemon", "status"], env=env,
+                                    capture_output=True, text=True, check=True)
+            match = re.search(r"(?m)^\s*version:\s*(\S+)", status.stdout)
+            if match:
+                version = subprocess.run([binary, "--version"], capture_output=True,
+                                         text=True, check=True)
+                expected = re.search(r"\bv[0-9]+\.[0-9]+\.[0-9]+(?:[-+][^\s]+)?", version.stdout)
+                if not expected or match.group(1) != expected.group(0):
+                    raise DiaryError("The selected archive is in use by a different AgentsView version. "
+                                     "Use Diary's own archive or close the other AgentsView daemon.")
         subprocess.run(
-            [binary, "source", "sync"],
-            env={**os.environ, "AGENTSVIEW_NO_DAEMON": "1",
-                 "AGENTSVIEW_DATA_DIR": str(archive)},
+            [binary, "source", "sync", "--rescan"],
+            env=env,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             check=True,
         )
     except subprocess.CalledProcessError as error:
-        raise DiaryError(f"AgentsView sync failed with exit code {error.returncode}") from None
+        raise DiaryError(
+            f"AgentsView sync failed with exit code {error.returncode}. "
+            f"No diary was created because conversations may be missing. "
+            f"Check {archive / 'debug.log'}; if it reports an unsupported "
+            f"DeepSeek event, update AgentsView and retry."
+        ) from None
     except OSError:
         raise DiaryError("Could not start AgentsView sync") from None
 
