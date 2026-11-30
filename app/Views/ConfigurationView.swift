@@ -262,14 +262,14 @@ struct ConfigurationView: View {
                 Button("Reset Defaults") {
                     store.resetFields()
                 }
-                .disabled(store.working)
+                .disabled(store.working || store.saving)
 
                 Button("Save") {
                     store.save()
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut("s", modifiers: .command)
-                .disabled(store.working)
+                .disabled(store.working || store.saving)
                 .help("Save settings (⌘S)")
             }
             .padding(.horizontal, 20)

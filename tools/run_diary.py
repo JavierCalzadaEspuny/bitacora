@@ -328,9 +328,18 @@ def run(argv: list[str] | None = None, now: datetime | None = None) -> RunResult
     if args.config:
         try:
             config = json.loads(args.config.expanduser().read_text(encoding="utf-8"))
+            if not isinstance(config, dict):
+                raise ValueError("Configuration must be a JSON object")
             args.provider = config["provider"]
             if args.provider not in PROVIDERS:
                 raise ValueError("Choose a supported agent")
+            for key in ("model", "effort", "instructions_file"):
+                value = config.get(key)
+                if value is not None and not isinstance(value, str):
+                    raise TypeError(f"{key} must be a string")
+            for key in ("day_start", "timezone", "output", "archive"):
+                if not isinstance(config[key], str):
+                    raise TypeError(f"{key} must be a string")
             args.model = config.get("model") or None
             args.effort = config.get("effort") or None
             args.day_start = parse_day_start(config["day_start"])

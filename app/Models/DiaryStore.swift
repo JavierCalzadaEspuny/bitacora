@@ -40,6 +40,7 @@ final class DiaryStore {
     private(set) var loadingEntries = false
     private(set) var lastRun: LastRunRecord?
     private(set) var working = false
+    private(set) var saving = false
     private(set) var workingMessage = ""
     var notice: StatusNotice?
     var settingsNotice: StatusNotice?
@@ -315,15 +316,20 @@ final class DiaryStore {
         guard !archive.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw SettingsError.message("Choose an AgentsView archive folder.")
         }
-        guard !instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw SettingsError.message("Bitácora instructions cannot be empty.")
+        if !useDefaultInstructions {
+            guard !instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw SettingsError.message("Bitácora instructions cannot be empty.")
+            }
         }
     }
 
     func save() {
+        guard !saving else { return }
         if scheduled && !providersLoaded {
+            saving = true
             Task {
                 await refreshProviders()
+                saving = false
                 performSave()
             }
             return
@@ -332,24 +338,47 @@ final class DiaryStore {
     }
 
     private func performSave() {
+        guard !saving else { return }
         do {
             try validate(forSchedule: scheduled)
-            let config = makeConfiguration(
-                instructionsPath: useDefaultInstructions ? "" : DiaryEnvironment.userInstructionsURL.path
-            )
-            let detail = try LaunchAgentManager.save(
-                configuration: config,
-                hour: hour,
-                minute: minute,
-                scheduled: scheduled,
-                customInstructions: useDefaultInstructions ? nil : instructions,
-                engineCommand: DiaryEnvironment.engineCommand()
-            )
-            savedSnapshot = currentSnapshot
-            settingsNotice = StatusNotice(kind: .success, title: "Settings saved", detail: detail)
-            refreshEntries()
         } catch {
             settingsNotice = StatusNotice(kind: .error, title: "Needs attention", detail: error.localizedDescription)
+            return
+        }
+
+        let snapshot = currentSnapshot
+        let config = makeConfiguration(
+            instructionsPath: useDefaultInstructions ? "" : DiaryEnvironment.userInstructionsURL.path
+        )
+        let customInstructions = useDefaultInstructions ? nil : instructions
+        let hour = hour
+        let minute = minute
+        let scheduled = scheduled
+        let engineCommand = DiaryEnvironment.engineCommand()
+
+        saving = true
+        Task.detached {
+            let result = Result {
+                try LaunchAgentManager.save(
+                    configuration: config,
+                    hour: hour,
+                    minute: minute,
+                    scheduled: scheduled,
+                    customInstructions: customInstructions,
+                    engineCommand: engineCommand
+                )
+            }
+            await MainActor.run {
+                self.saving = false
+                switch result {
+                case .success(let detail):
+                    self.savedSnapshot = snapshot
+                    self.settingsNotice = StatusNotice(kind: .success, title: "Settings saved", detail: detail)
+                    self.refreshEntries()
+                case .failure(let error):
+                    self.settingsNotice = StatusNotice(kind: .error, title: "Needs attention", detail: error.localizedDescription)
+                }
+            }
         }
     }
 
@@ -443,7 +472,16 @@ final class DiaryStore {
                 self.refreshEntries()
                 let detail = result.output.isEmpty ? "The process exited with code \(result.code)." : result.output
                 if result.code == 0 {
-                    self.notice = StatusNotice(kind: .success, title: "Entry ready", detail: detail)
+                    switch self.lastRun?.state {
+                    case "empty":
+                        self.notice = StatusNotice(kind: .info, title: "No conversations", detail: detail)
+                    case "existing":
+                        self.notice = StatusNotice(kind: .info, title: "Entry already exists", detail: detail)
+                    case "waiting":
+                        self.notice = StatusNotice(kind: .info, title: "Waiting for the day to close", detail: detail)
+                    default:
+                        self.notice = StatusNotice(kind: .success, title: "Entry ready", detail: detail)
+                    }
                 } else {
                     self.notice = StatusNotice(kind: .error, title: "Generation failed", detail: detail)
                 }

@@ -260,6 +260,7 @@ struct ExploreDaysView: View {
         checking = true
         preview = nil
         previewError = nil
+        store.refreshEntries()
         let targetDate = dateKey
         previewTask = Task {
             let result = await store.previewDay(dateKey: targetDate)

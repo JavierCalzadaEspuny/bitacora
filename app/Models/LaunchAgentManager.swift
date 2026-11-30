@@ -101,6 +101,8 @@ enum LaunchAgentManager {
                 atomically: true,
                 encoding: .utf8
             )
+        } else if FileManager.default.fileExists(atPath: DiaryEnvironment.userInstructionsURL.path) {
+            try FileManager.default.removeItem(at: DiaryEnvironment.userInstructionsURL)
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
