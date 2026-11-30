@@ -1,0 +1,15 @@
+diff --git a/internal/parser/deepseek_harness_format.go b/internal/parser/deepseek_harness_format.go
+index c71242b..8694fec 100644
+--- a/internal/parser/deepseek_harness_format.go
++++ b/internal/parser/deepseek_harness_format.go
+@@ -91,6 +91,10 @@ var deepSeekHarnessKnownEvents = map[string]struct{}{
+ 	"command/done": {}, "command/run": {},
+ 	"compaction/end": {}, "compaction/prune": {}, "compaction/start": {},
+ 	"compaction/summary": {}, "deliverables/presented": {}, "developer/message": {},
++	// Completion gate events record verification metadata, not transcript messages.
++	"completion-gate/receipt": {}, "completion-gate/nudge": {},
++	"completion-gate/resolved": {}, "completion-gate/enforce-exhausted": {},
++	"completion-gate/unverified": {},
+ 	"feedback/message-delete": {}, "feedback/message-put": {},
+ 	"feedback/record": {}, "goal/change": {},
+ 	"hook/invoked": {}, "hook/result": {}, "image/offload": {},

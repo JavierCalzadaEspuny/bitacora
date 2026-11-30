@@ -1,119 +1,79 @@
-# Diary
+<p align="center">
+  <img src="assets/diary-logo.png" alt="Bitácora app icon" width="128" />
+</p>
 
-Diary uses AgentsView to select one day's conversations. A single local CLI
-session reads them and writes a Markdown diary using [INSTRUCTIONS.md](INSTRUCTIONS.md).
-Python prepares the input, checks that the returned note has text and cites every
-session, then publishes it atomically. Run logs report status and counts.
+<h1 align="center">Bitácora</h1>
 
-## Getting started
+<p align="center">Your conversations, remembered.</p>
 
-Clone this repository into a directory of your choice and enter it:
+Bitácora turns conversations from your local AgentsView archive into a Markdown
+diary. Choose a supported agent CLI, keep the default instructions or edit
+them, and save entries to a folder you choose.
 
-```sh
-git clone <repository-url> diary
-cd diary
-```
+## Install the macOS app
 
-Install [AgentsView](https://github.com/kenn-io/agentsview#installation) and at
-least one supported agent CLI, then sign in to that CLI. Confirm that
-`python3 --version`, `agentsview --version`, and the chosen CLI command
-are available. Follow the provider's setup instructions for authentication.
-Run the generation command below to create a note for the latest closed day.
+Download the prebuilt disk image for your Mac from this repository's
+[GitHub Releases](../../releases/latest):
 
-## Requirements
+- `bitacora-macos-arm64.dmg` for Apple silicon.
+- `bitacora-macos-x86_64.dmg` for Intel.
 
-Use Python 3.11 or later with time-zone data, AgentsView, and an authenticated
-Codex, Claude Code, or Antigravity CLI. Each CLI uses its own sign-in. Both
-Python scripts use only the standard library. Diary looks for AgentsView on
-`PATH` and then in the repository's ignored `data/bin` directory.
+Open the image and drag Bitácora to Applications. Bitácora supports macOS 14 or later.
+The app bundles its own Bitácora engine and AgentsView 0.48.0; neither Python nor
+a separate AgentsView install is needed. You do need to install and sign in to
+at least one provider CLI: Codex, Claude Code, Antigravity, or DeepSeek Harness.
+Bitácora does not manage provider accounts or credentials.
 
-## Generate or export a day
+On first launch, select a provider and diary destination, then choose **Save**.
+The **Default** instructions are ready to use. **Generate now** creates an
+entry with the current form values; **Save** applies settings to the automatic
+schedule. The default schedule is midnight in Europe/Madrid and is off until
+enabled. Bitácora keeps its conversation archive in
+`~/Library/Application Support/Diary/agentsview`; an existing AgentsView
+archive can be selected in **Advanced…**.
 
-```sh
-python3 tools/run_diary.py --provider codex
-python3 tools/run_diary.py --provider claude --date 2026-11-28 --output-dir /tmp/diary-review
-python3 tools/export_day.py --sync --date 2026-11-28
-```
+Once Bitácora is in Applications, open it once. Spotlight can then find it with
+**⌘Space** → “Bitácora”. From Terminal, launch it with `open -a Bitácora`.
 
-The runner defaults to Codex and writes `YYYY-MM-DD.md` in the current working
-directory. Use `--output-dir PATH` to select another destination and
-`--provider agy` for Antigravity CLI. Existing notes are preserved. If syncing or extracting fails,
-or if no dialogue is found, the runner stops before calling the provider.
+Bitácora stores settings, custom instructions, and run logs under
+`~/Library/Application Support/Diary`. Conversation text selected for an entry
+is sent to the provider CLI you choose for generation. Bitácora does not upload
+conversation data to GitHub. For provider-specific data handling and manual
+CLI use, see [CLI guide](docs/cli.md).
 
-The provider is selected explicitly by `--provider`, with Codex as the
-default. The selected CLI uses its own authentication. The scheduled provider
-is the value in the LaunchAgent, independent of which sources contributed
-conversations. The CLI sends the selected dialogue to its model provider for
-generation. Diary does not upload dialogue to GitHub.
+macOS may block an unsigned or unnotarized build on first launch. See the
+[release instructions](docs/releasing.md) for signing and notarization.
 
-Diary does not expose a model selector yet. Each adapter leaves model selection
-to the CLI. The Codex adapter uses `--ignore-user-config` for its restricted
-execution, so a model or custom provider configured only in the user's Codex
-configuration is not selected by that setting. DeepSeek is not configured as
-a Diary provider. Model and third-party provider support require an explicit
-integration and verification.
+## Build from source
 
-Both scripts default to the latest closed interval, from 05:00 inclusive to
-05:00 the next day in Europe/Madrid. Use `--date YYYY-MM-DD` to recover an
-older day, `--day-start HH:MM` to move the boundary, and `--timezone` to
-select an IANA time zone. For example:
+The repository download contains source code. To build the app locally, clone
+the repository from GitHub, then install Go 1.27.4 or later, Python 3.11
+or later, PyInstaller, and Apple's command-line developer tools. From the
+checkout, run:
 
 ```sh
-python3 tools/run_diary.py --day-start 07:30 --timezone America/New_York --output-dir ~/diaries
+python3 -m venv build/packager-venv
+build/packager-venv/bin/python -m pip install 'pyinstaller>=6,<7'
+PYTHON=build/packager-venv/bin/python ./app/package.sh
+open "build/Bitácora.app"
 ```
 
-Use
-`--agentsview-dir PATH` or `AGENTSVIEW_DATA_DIR` to select an archive.
-The default is `~/Library/Application Support/Diary/agentsview`. The exporter
-prints private dialogue as JSON and reads the archive without syncing when
-`--sync` is omitted. A zero source count means that no dialogue from that
-source was imported for the selected day.
+For UI development, `./app/build.sh` creates an unbundled app that uses the
+source checkout, system Python, and an AgentsView binary already on your Mac.
+To make that development build searchable in Spotlight, move
+`build/Bitácora.app` into Applications and open it once.
 
-The runner stages the index and one file per conversation in a private
-temporary directory under `~/Library/Application Support/Diary/runs`.
-AgentsView sessions whose working directories are under that reserved
-directory are excluded. Codex runs with `--ephemeral`. Claude Code runs
-with `--no-session-persistence`. Verify Antigravity's working-directory
-metadata or absence from an isolated archive before scheduling it.
+Bitácora's version is kept in [`VERSION`](VERSION). A release tag must match it,
+using the format `vMAJOR.MINOR.PATCH`; GitHub Actions builds both Mac
+architectures and publishes the disk images. See
+[release instructions](docs/releasing.md).
 
-## Daily schedule on macOS
+## Other guides
 
-Use [the LaunchAgent template](launchd/com.diary.daily.plist). Substitute
-`__PYTHON__` with the absolute path to Python 3.11 or later, `__PROJECT__`
-with the checkout path, `__DIARY_HOME__` with the Diary application support
-directory, `__OUTPUT_DIR__` with the destination for notes, and `__PATH__`
-with the search path containing the selected CLI
-and any runtime it needs. Create the Diary `logs` directory before loading
-the plist. Install the rendered file as
-`~/Library/LaunchAgents/com.diary.daily.plist`.
+- [Command-line use, providers, and manual scheduling](docs/cli.md)
+- [Default diary instructions](INSTRUCTIONS.md)
 
-Choose the provider, `--day-start`, `--timezone`, and `--output-dir` in the
-LaunchAgent arguments. Set `StartCalendarInterval`'s `Hour` and `Minute`
-to the same time as `--day-start`. LaunchAgent uses the Mac's local time,
-so set `--timezone` to the Mac's time zone for the schedule to match the
-diary boundary. The template uses 05:00 and Europe/Madrid as examples.
+## License
 
-A calendar event missed during sleep runs
-on wake. `RunAtLoad` checks the latest closed day after login at or after the
-cutoff. LaunchAgent checks before the cutoff wait for the next event.
-
-Before adding a provider to the schedule, test it on fictional dialogue
-from the reserved directory and confirm it cannot read a fictional file
-outside its workspace. After the test, sync a separate AgentsView
-archive and check that the test session is absent or that its stored
-`sessions.cwd` places it under the reserved directory and the exporter
-excludes it. Record providers that pass as one name per line in
-`~/Library/Application Support/Diary/verified-providers`. Repeat the test
-if the provider's session persistence or tool configuration changes.
-
-To switch to a verified provider, edit the value after `--provider`, then
-reload the LaunchAgent. A first installation requires only `bootstrap`.
-
-```sh
-launchctl bootout "gui/$(id -u)/com.diary.daily"
-launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.diary.daily.plist"
-launchctl print "gui/$(id -u)/com.diary.daily"
-```
-
-Check `daily.log` and `daily-error.log` in the Diary logs directory after
-the first 05:00 trigger or wake.
+Bitácora is available under the [MIT License](LICENSE). The bundled AgentsView
+license is included separately at [`app/AGENTSVIEW-LICENSE.txt`](app/AGENTSVIEW-LICENSE.txt).
