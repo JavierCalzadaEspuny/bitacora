@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 struct ExploreDaysView: View {
@@ -7,6 +6,7 @@ struct ExploreDaysView: View {
     @State private var preview: DiaryDayPreview?
     @State private var previewError: String?
     @State private var checking = false
+    @State private var confirmingReplacement = false
     @State private var previewTask: Task<Void, Never>?
 
     init(store: DiaryStore) {
@@ -29,10 +29,6 @@ struct ExploreDaysView: View {
 
     private var isLatestDay: Bool {
         dateKey >= store.dateKey(for: latestDay)
-    }
-
-    private var entryURL: URL {
-        store.entryURL(for: dateKey)
     }
 
     private var entryExists: Bool {
@@ -82,6 +78,14 @@ struct ExploreDaysView: View {
         .onDisappear {
             previewTask?.cancel()
             previewTask = nil
+        }
+        .alert("Replace Existing Entry?", isPresented: $confirmingReplacement) {
+            Button("Cancel", role: .cancel) { }
+            Button("Generate Again") {
+                store.generate(date: dateKey, replace: true)
+            }
+        } message: {
+            Text("An entry already exists for this day. A backup will be saved before it is replaced.")
         }
     }
 
@@ -219,18 +223,16 @@ struct ExploreDaysView: View {
 
             Spacer()
 
-            if entryExists {
-                Button("Open Entry", systemImage: "arrow.up.forward.app") {
-                    NSWorkspace.shared.open(entryURL)
-                }
-                .buttonStyle(.borderedProminent)
-            } else {
-                Button("Generate Entry") {
+            Button("Generate") {
+                if entryExists {
+                    confirmingReplacement = true
+                } else {
                     store.generate(date: dateKey)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(checking || store.working || preview?.conversations == 0)
             }
+            .buttonStyle(.borderedProminent)
+            .tint(entryExists ? .secondary : .accentColor)
+            .disabled(checking || store.working || (!entryExists && preview?.conversations == 0))
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)

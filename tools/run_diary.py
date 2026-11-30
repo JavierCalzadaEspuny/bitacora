@@ -280,7 +280,7 @@ def run_agent(provider: str, workspace: Path, prompt: str, model: str | None = N
     return result.stdout
 
 
-def publish(note: Path, response: str) -> None:
+def publish(note: Path, response: str, replace: bool = False, original: bytes | None = None) -> None:
     temp = NamedTemporaryFile(
         mode="w", encoding="utf-8", dir=note.parent, prefix=f".{note.name}.", delete=False,
     )
@@ -288,7 +288,14 @@ def publish(note: Path, response: str) -> None:
     try:
         with temp:
             temp.write(response.strip() + "\n")
-        if sys.platform == "darwin":
+        if replace and original is not None:
+            if note.is_symlink() or not note.is_file() or note.read_bytes() != original:
+                raise DiaryError("The existing entry changed during generation; it was not replaced.")
+            backup = note.with_name(f"{note.stem}.backup-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}.md")
+            with backup.open("xb") as saved:
+                saved.write(original)
+            os.replace(pending, note)
+        elif sys.platform == "darwin":
             # Publish with an exclusive rename so a concurrently created note survives.
             rename = ctypes.CDLL(None, use_errno=True).renamex_np
             rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
@@ -320,6 +327,7 @@ def run(argv: list[str] | None = None, now: datetime | None = None) -> RunResult
     parser.add_argument("--preview", action="store_true", help="Sync and report daily coverage without generating a diary")
     parser.add_argument("--providers", action="store_true", help="Report supported agent CLIs, availability, verification, and models as JSON")
     parser.add_argument("--scheduled", action="store_true", help="Apply the LaunchAgent timing and provider checks")
+    parser.add_argument("--replace", action="store_true", help="Replace an existing entry after saving a backup")
     parser.add_argument("--config", type=Path, help="Read app settings from this JSON file")
     args = parser.parse_args(argv)
     if args.providers:
@@ -396,9 +404,15 @@ def run(argv: list[str] | None = None, now: datetime | None = None) -> RunResult
         directory = os.open(output, os.O_RDONLY | os.O_DIRECTORY)
         try:
             fcntl.flock(directory, fcntl.LOCK_EX)
+            original = None
             if note.exists() or note.is_symlink():
-                print(f"{day} already published at {note}")
-                return RunResult(0, "existing")
+                if args.replace:
+                    if note.is_symlink() or not note.is_file():
+                        raise DiaryError("The existing entry is not a regular file and cannot be replaced.")
+                    original = note.read_bytes()
+                else:
+                    print(f"{day} already published at {note}")
+                    return RunResult(0, "existing")
             if args.scheduled:
                 if args.provider not in verified_providers():
                     raise DiaryError(f"{args.provider} has not been verified on this Mac for scheduled runs")
@@ -428,7 +442,7 @@ def run(argv: list[str] | None = None, now: datetime | None = None) -> RunResult
             if missing:
                 raise DiaryError(f"Agent response is missing {missing} of {len(threads)} session references")
             try:
-                publish(note, response)
+                publish(note, response, replace=args.replace, original=original)
             except FileExistsError:
                 print(f"{day} already published at {note}")
                 return RunResult(0, "existing")

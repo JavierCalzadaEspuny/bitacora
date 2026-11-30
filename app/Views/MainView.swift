@@ -58,6 +58,7 @@ struct MainView: View {
                 Button("Open Folder", systemImage: "folder") {
                     store.openDiariesFolder()
                 }
+                .labelStyle(.iconOnly)
                 .help("Open diary destination folder (⌘O)")
             }
 
@@ -73,6 +74,7 @@ struct MainView: View {
                 } label: {
                     Label("Appearance", systemImage: appearance.systemImage)
                 }
+                .labelStyle(.iconOnly)
                 .help("Appearance: \(appearance.title)")
             }
 
@@ -85,6 +87,7 @@ struct MainView: View {
                         systemImage: store.hasUnsavedChanges ? "gearshape.fill" : "gearshape"
                     )
                 }
+                .labelStyle(.iconOnly)
                 .help(store.hasUnsavedChanges ? "Settings — unsaved changes (⌘,)" : "Settings (⌘,)")
             }
         }

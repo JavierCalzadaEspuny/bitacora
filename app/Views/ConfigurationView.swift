@@ -71,7 +71,7 @@ struct ConfigurationView: View {
             if let selected = store.selectedProvider {
                 HStack(spacing: 12) {
                     Label(
-                        selected.available ? "CLI installed" : "CLI not found",
+                        selected.available ? "Agent installed" : "Agent not installed",
                         systemImage: selected.available ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
                     )
                     .foregroundStyle(selected.available ? .green : .orange)
@@ -85,10 +85,11 @@ struct ConfigurationView: View {
                     Spacer()
 
                     if !selected.verified {
-                        Button("Verification Guide") {
+                        Button("Learn More") {
                             store.openVerificationGuide()
                         }
                         .buttonStyle(.link)
+                        .help("Open the schedule verification guide")
                     }
                 }
                 .font(.caption)
@@ -166,7 +167,7 @@ struct ConfigurationView: View {
     }
 
     private var storageSection: some View {
-        Section("Storage & Archive") {
+        Section("Storage") {
             LabeledContent("Diary destination") {
                 folderRow(path: store.output) {
                     store.chooseFolder(forArchive: false)
@@ -183,11 +184,11 @@ struct ConfigurationView: View {
 
     private var scheduleSection: some View {
         Section {
-            Toggle("Run daily automatically", isOn: $store.scheduled)
+            Toggle("Generate daily", isOn: $store.scheduled)
 
-            LabeledContent("Day boundary") {
+            LabeledContent("Day starts at") {
                 DatePicker(
-                    "Day boundary",
+                    "Day starts at",
                     selection: $store.dayStartDate,
                     displayedComponents: .hourAndMinute
                 )
@@ -202,12 +203,12 @@ struct ConfigurationView: View {
         } header: {
             Text("Schedule")
         } footer: {
-            Text("Each diary covers one completed 24-hour period ending at \(store.formattedDayStart) in \(store.timezone.isEmpty ? "your chosen time zone" : store.timezone).")
+            Text("Each entry covers one day, ending at \(store.formattedDayStart) in \(store.timezone.isEmpty ? "your chosen time zone" : store.timezone).")
         }
     }
 
     private var lastRunSection: some View {
-        Section("Last Run & Diagnostics") {
+        Section("Activity") {
             if let record = store.lastRun {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
@@ -259,7 +260,7 @@ struct ConfigurationView: View {
 
                 Spacer()
 
-                Button("Reset Defaults") {
+                Button("Reset") {
                     store.resetFields()
                 }
                 .disabled(store.working || store.saving)

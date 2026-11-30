@@ -433,7 +433,7 @@ final class DiaryStore {
         )
     }
 
-    func generate(date: String? = nil) {
+    func generate(date: String? = nil, replace: Bool = false) {
         guard !working else { return }
         if !providersLoaded {
             working = true
@@ -442,14 +442,14 @@ final class DiaryStore {
                 await refreshProviders()
                 working = false
                 workingMessage = ""
-                performGenerate(date: date)
+                performGenerate(date: date, replace: replace)
             }
             return
         }
-        performGenerate(date: date)
+        performGenerate(date: date, replace: replace)
     }
 
-    private func performGenerate(date: String? = nil) {
+    private func performGenerate(date: String? = nil, replace: Bool = false) {
         guard !working else { return }
         do {
             try validate(forSchedule: false, forGeneration: true)
@@ -487,6 +487,9 @@ final class DiaryStore {
         var args = command.prefix + ["--config", tempConfigURL.path]
         if let date {
             args += ["--date", date]
+        }
+        if replace {
+            args.append("--replace")
         }
 
         working = true

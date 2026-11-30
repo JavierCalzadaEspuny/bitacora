@@ -18,6 +18,10 @@ generation; Bitácora does not upload them to GitHub. Existing diary files are
 preserved. If sync or extraction fails, or there are no conversations, Bitácora
 stops before calling the provider.
 
+To regenerate an existing entry, use `--replace`. Bitácora saves a timestamped
+backup alongside the entry before replacing it. The original remains in place
+if generation or validation fails.
+
 ## Date, archive, and instructions
 
 The default interval is the latest completed midnight-to-midnight day in
