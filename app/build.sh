@@ -10,16 +10,16 @@ if [ -z "${DIARY_ENGINE_SOURCE:-}" ]; then
     cp "$project_dir/tools/export_day.py" "$project_dir/tools/run_diary.py" "$runtime_dir/tools/"
 fi
 cp "$project_dir/INSTRUCTIONS.md" "$runtime_dir/INSTRUCTIONS.md"
-cp "$project_dir/README.md" "$runtime_dir/README.md"
+cp "$project_dir/docs/cli.md" "$runtime_dir/cli.md"
 if [ -n "${DIARY_AGENTSVIEW_SOURCE:-}" ]; then
     cp "$DIARY_AGENTSVIEW_SOURCE" "$app_dir/Contents/MacOS/agentsview"
     chmod 755 "$app_dir/Contents/MacOS/agentsview"
     cp "$project_dir/app/AGENTSVIEW-LICENSE.txt" "$app_dir/Contents/Resources/AGENTSVIEW-LICENSE.txt"
 fi
 cp "$project_dir/assets/Diary.icns" "$app_dir/Contents/Resources/Diary.icns"
-swiftc -parse-as-library -O -target "arm64-apple-macosx14.0" \
-    "$project_dir/app/DiaryApp.swift" "$project_dir/app/DiarySettings.swift" \
-    "$project_dir/app/DiarySchedule.swift" -o "$app_dir/Contents/MacOS/Diary"
+find "$project_dir/app" -name '*.swift' -exec \
+    swiftc -parse-as-library -O -target "arm64-apple-macosx14.0" \
+    -o "$app_dir/Contents/MacOS/Diary" {} +
 if [ -n "${DIARY_ENGINE_SOURCE:-}" ]; then
     cp "$DIARY_ENGINE_SOURCE" "$app_dir/Contents/MacOS/diary-engine"
     chmod 755 "$app_dir/Contents/MacOS/diary-engine"

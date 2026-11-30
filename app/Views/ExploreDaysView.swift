@@ -1,0 +1,276 @@
+import AppKit
+import SwiftUI
+
+struct ExploreDaysView: View {
+    let store: DiaryStore
+    @State private var selectedDay: Date
+    @State private var preview: DiaryDayPreview?
+    @State private var previewError: String?
+    @State private var checking = false
+    @State private var previewTask: Task<Void, Never>?
+
+    init(store: DiaryStore) {
+        self.store = store
+        self._selectedDay = State(initialValue: store.latestClosedDay())
+    }
+
+    private var latestDay: Date {
+        store.latestClosedDay()
+    }
+
+    private var latestDayEnd: Date {
+        let cal = store.diaryCalendar
+        return cal.date(byAdding: DateComponents(day: 1, second: -1), to: latestDay) ?? latestDay
+    }
+
+    private var dateKey: String {
+        store.dateKey(for: selectedDay)
+    }
+
+    private var isLatestDay: Bool {
+        dateKey >= store.dateKey(for: latestDay)
+    }
+
+    private var entryURL: URL {
+        store.entryURL(for: dateKey)
+    }
+
+    private var entryExists: Bool {
+        store.entryExists(for: dateKey)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            dayHeaderBar
+            Divider()
+
+            if let preview {
+                previewSummaryBar(preview)
+                Divider()
+            }
+
+            if let preview, !preview.sessions.isEmpty {
+                List(preview.sessions) { session in
+                    sessionRow(session)
+                        .padding(.vertical, 4)
+                }
+                .listStyle(.plain)
+                .accessibilityLabel("Detected conversations")
+            } else {
+                emptyPreview
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            Divider()
+            actionBar
+        }
+        .onAppear {
+            store.refreshEntries()
+        }
+        .onChange(of: selectedDay) {
+            previewTask?.cancel()
+            previewTask = nil
+            checking = false
+            preview = nil
+            previewError = nil
+        }
+        .onChange(of: store.timezone) { clampSelectedDay() }
+        .onChange(of: store.hour) { clampSelectedDay() }
+        .onChange(of: store.minute) { clampSelectedDay() }
+        .onDisappear {
+            previewTask?.cancel()
+            previewTask = nil
+        }
+    }
+
+    private var dayHeaderBar: some View {
+        HStack(spacing: 8) {
+            Button("Previous Day", systemImage: "chevron.left") {
+                stepDay(by: -1)
+            }
+            .labelStyle(.iconOnly)
+            .disabled(checking || store.working)
+            .help("Previous day")
+
+            DatePicker(
+                "Diary date",
+                selection: $selectedDay,
+                in: ...latestDayEnd,
+                displayedComponents: .date
+            )
+            .datePickerStyle(.field)
+            .labelsHidden()
+            .environment(\.calendar, store.diaryCalendar)
+            .environment(\.timeZone, store.diaryCalendar.timeZone)
+            .disabled(checking || store.working)
+
+            Button("Next Day", systemImage: "chevron.right") {
+                stepDay(by: 1)
+            }
+            .labelStyle(.iconOnly)
+            .disabled(checking || store.working || isLatestDay)
+            .help("Next day")
+
+            Spacer()
+
+            Button(
+                preview == nil ? "Check Conversations" : "Refresh",
+                systemImage: "arrow.clockwise",
+                action: checkDay
+            )
+            .disabled(checking || store.working)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+    }
+
+    private func previewSummaryBar(_ preview: DiaryDayPreview) -> some View {
+        HStack(spacing: 12) {
+            Text(summaryText(for: preview))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+
+            if !preview.sources.isEmpty {
+                Spacer(minLength: 8)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(preview.sources.keys.sorted(), id: \.self) { sourceID in
+                            if let stats = preview.sources[sourceID] {
+                                Text("\(store.providerTitle(for: sourceID)) · \(stats.conversations)")
+                                    .font(.caption.weight(.medium))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(.quaternary, in: Capsule())
+                            }
+                        }
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+    }
+
+    private func sessionRow(_ session: DiaryDayPreview.Session) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: session.snippet)
+                .lineLimit(2)
+            HStack(spacing: 6) {
+                Text(store.providerTitle(for: session.source))
+                    .fontWeight(.medium)
+                Text("·")
+                Text("\(session.messages) messages")
+                if session.partial {
+                    Text("· Partial coverage")
+                        .foregroundStyle(.orange)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .help(session.id)
+    }
+
+    @ViewBuilder
+    private var emptyPreview: some View {
+        if checking {
+            ProgressView("Syncing archive and checking conversations…")
+                .controlSize(.small)
+                .padding()
+        } else if let previewError {
+            ContentUnavailableView {
+                Label("Couldn't Check Conversations", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(previewError)
+                    .lineLimit(5)
+                    .help(previewError)
+            } actions: {
+                Button("Try Again", action: checkDay)
+            }
+        } else if preview != nil {
+            ContentUnavailableView(
+                "No Conversations Found",
+                systemImage: "tray",
+                description: Text("No archived conversations matched \(dateKey).")
+            )
+        } else {
+            ContentUnavailableView(
+                "Inspect Conversations",
+                systemImage: "text.magnifyingglass",
+                description: Text("Check what Bitácora detects for \(dateKey) before generating an entry.")
+            )
+        }
+    }
+
+    private var actionBar: some View {
+        HStack(spacing: 12) {
+            if entryExists {
+                Label("Saved as \(dateKey).md", systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Day starts at \(store.formattedDayStart) · \(store.timezone)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            if entryExists {
+                Button("Open Entry", systemImage: "arrow.up.forward.app") {
+                    NSWorkspace.shared.open(entryURL)
+                }
+                .buttonStyle(.borderedProminent)
+            } else {
+                Button("Generate Entry") {
+                    store.generate(date: dateKey)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(checking || store.working || preview?.conversations == 0)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(.bar)
+    }
+
+    private func summaryText(for preview: DiaryDayPreview) -> String {
+        let base = "\(preview.conversations) conversations · \(preview.messages) messages"
+        return preview.partial == 0 ? base : "\(base) · \(preview.partial) partial"
+    }
+
+    private func stepDay(by delta: Int) {
+        let cal = store.diaryCalendar
+        let base = cal.startOfDay(for: selectedDay)
+        guard let next = cal.date(byAdding: .day, value: delta, to: base) else { return }
+        let latest = latestDay
+        selectedDay = store.dateKey(for: next) > store.dateKey(for: latest) ? latest : next
+    }
+
+    private func clampSelectedDay() {
+        let latest = latestDay
+        if dateKey > store.dateKey(for: latest) {
+            selectedDay = latest
+        }
+    }
+
+    private func checkDay() {
+        previewTask?.cancel()
+        checking = true
+        preview = nil
+        previewError = nil
+        let targetDate = dateKey
+        previewTask = Task {
+            let result = await store.previewDay(dateKey: targetDate)
+            guard !Task.isCancelled, targetDate == dateKey else { return }
+            checking = false
+            switch result {
+            case .success(let data):
+                preview = data
+            case .failure(let error):
+                previewError = error.localizedDescription
+            }
+        }
+    }
+}

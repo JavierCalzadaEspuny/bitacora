@@ -1,6 +1,7 @@
 """Generate a diary with one local CLI session and publish the final Markdown."""
 
 import argparse
+from collections import Counter
 import ctypes
 import contextlib
 import io
@@ -18,13 +19,111 @@ from typing import NamedTuple
 
 from export_day import (
     DATA_HOME, PROJECT, RUNS_DIR, DiaryError, add_selection_arguments,
-    day_boundary, export_day, latest_closed_day, parse_day_start, parse_timezone,
+    day_boundary, export_day, find_agentsview_binary, latest_closed_day,
+    parse_day_start, parse_timezone,
 )
 
-PROVIDERS = ("codex", "claude", "agy", "dsh")
+PROVIDER_SPECS: dict[str, dict] = {
+    "codex": {
+        "title": "Codex",
+        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "caveat": None,
+    },
+    "claude": {
+        "title": "Claude Code",
+        "efforts": ["low", "medium", "high", "max"],
+        "caveat": None,
+    },
+    "agy": {
+        "title": "Antigravity",
+        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "caveat": None,
+    },
+    "dsh": {
+        "title": "DeepSeek Harness",
+        "efforts": ["off", "low", "high", "max"],
+        "caveat": "DeepSeek can read outside the diary workspace. Verify the provider before scheduling.",
+    },
+}
+PROVIDERS = tuple(PROVIDER_SPECS)
 VERIFIED_PROVIDERS = DATA_HOME / "verified-providers"
 AGENT_TIMEOUT = 3600
+MODEL_DISCOVERY_TIMEOUT = 5
 RENAME_EXCL = 0x00000004  # macOS <sys/stdio.h>
+
+
+def verified_providers() -> set[str]:
+    try:
+        if not VERIFIED_PROVIDERS.is_file():
+            return set()
+        return set(VERIFIED_PROVIDERS.read_text(encoding="utf-8").split())
+    except (OSError, UnicodeError):
+        return set()
+
+
+def discover_models(provider: str, binary: str | None) -> list[str]:
+    if provider == "codex":
+        cache = Path.home() / ".codex/models_cache.json"
+        try:
+            payload = json.loads(cache.read_text(encoding="utf-8"))
+            entries = payload.get("models", []) if isinstance(payload, dict) else []
+            return [
+                entry["slug"]
+                for entry in entries
+                if isinstance(entry, dict)
+                and entry.get("visibility") == "list"
+                and isinstance(entry.get("slug"), str)
+            ]
+        except (OSError, UnicodeError, ValueError):
+            return []
+    if provider == "claude":
+        return ["sonnet", "opus", "haiku"]
+    if provider == "agy":
+        if not binary:
+            return []
+        try:
+            result = subprocess.run(
+                [binary, "models"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=MODEL_DISCOVERY_TIMEOUT,
+                check=False,
+            )
+            if result.returncode != 0:
+                return []
+            models = []
+            for line in result.stdout.splitlines():
+                fields = line.split("\t", 1)
+                if len(fields) == 2 and fields[0].strip():
+                    models.append(fields[0].strip())
+            return models
+        except (OSError, UnicodeError, subprocess.SubprocessError):
+            return []
+    if provider == "dsh":
+        return ["deepseek-flash", "deepseek-v4-pro"]
+    return []
+
+
+def inspect_providers() -> dict:
+    verified = verified_providers()
+    items = []
+    for provider_id, spec in PROVIDER_SPECS.items():
+        binary = shutil.which(provider_id)
+        items.append({
+            "id": provider_id,
+            "title": spec["title"],
+            "available": binary is not None,
+            "verified": provider_id in verified,
+            "efforts": spec["efforts"],
+            "models": discover_models(provider_id, binary),
+            "caveat": spec["caveat"],
+        })
+    return {
+        "agentsview_available": find_agentsview_binary() is not None,
+        "providers": items,
+    }
 
 
 def stage_day(workspace: Path, data: dict, instructions_file: Path) -> str:
@@ -67,8 +166,13 @@ def run_agent(provider: str, workspace: Path, prompt: str, model: str | None = N
         raise DiaryError(f"Agent executable missing: {provider}")
     final_message = workspace / "final-message.md"
     if provider == "codex":
-        command = [
-            binary, "-a", "never", "exec", "--ephemeral", "--skip-git-repo-check",
+        command = [binary, "-a", "never", "exec"]
+        if model:
+            command += ["--model", model]
+        if effort:
+            command += ["-c", "model_reasoning_effort=" + json.dumps(effort)]
+        command += [
+            "--ephemeral", "--skip-git-repo-check",
             "--ignore-user-config", "-c", 'web_search="disabled"',
             "-c", 'default_permissions="diary"',
             "-c", 'permissions.diary.filesystem={":root"="deny",":minimal"="read",'
@@ -87,6 +191,10 @@ def run_agent(provider: str, workspace: Path, prompt: str, model: str | None = N
             "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
             "--settings", '{"permissions":{"blockReadsOutsideWorkingDirectories":true}}',
         ]
+        if model:
+            command += ["--model", model]
+        if effort:
+            command += ["--effort", effort]
         input_prompt = prompt
     elif provider == "agy":
         profile = workspace / ".agents/agents/diary-reader.md"
@@ -111,8 +219,13 @@ def run_agent(provider: str, workspace: Path, prompt: str, model: str | None = N
         command = [
             binary, "--output-format", "json", "--sandbox", "--mode", "plan",
             "--agent", "diary-reader", "--disable-slash-commands",
-            "--settings", json.dumps(settings), "--print", prompt,
+            "--settings", json.dumps(settings),
         ]
+        if model:
+            command += ["--model", model]
+        if effort:
+            command += ["--effort", effort]
+        command += ["--print", prompt]
         input_prompt = ""
     else:
         patch = [
@@ -138,22 +251,6 @@ def run_agent(provider: str, workspace: Path, prompt: str, model: str | None = N
             "--permission-mode", "read-only", "--approval-policy", "never", "-",
         ]
         input_prompt = prompt
-
-    if model and provider != "dsh":
-        if provider == "codex":
-            command[command.index("exec") + 1:command.index("exec") + 1] = ["--model", model]
-        elif provider == "agy":
-            command[command.index("--print"):command.index("--print")] = ["--model", model]
-        else:
-            command.extend(["--model", model])
-
-    if effort and provider == "codex":
-        command[command.index("exec") + 1:command.index("exec") + 1] = [
-            "-c", "model_reasoning_effort=" + json.dumps(effort),
-        ]
-    elif effort and provider in {"claude", "agy"}:
-        position = command.index("--print") if provider == "agy" else len(command)
-        command[position:position] = ["--effort", effort]
 
     try:
         result = subprocess.run(command, cwd=workspace, input=input_prompt, text=True,
@@ -220,9 +317,14 @@ def run(argv: list[str] | None = None, now: datetime | None = None) -> RunResult
                         help="Diary instructions file (default: user override, then project default)")
     parser.add_argument("--output-dir", type=Path, default=Path.cwd(),
                         help="Directory for diary notes (default: current directory)")
+    parser.add_argument("--preview", action="store_true", help="Sync and report daily coverage without generating a diary")
+    parser.add_argument("--providers", action="store_true", help="Report supported agent CLIs, availability, verification, and models as JSON")
     parser.add_argument("--scheduled", action="store_true", help="Apply the LaunchAgent timing and provider checks")
     parser.add_argument("--config", type=Path, help="Read app settings from this JSON file")
     args = parser.parse_args(argv)
+    if args.providers:
+        print(json.dumps(inspect_providers(), ensure_ascii=False))
+        return RunResult(0, "providers")
     if args.config:
         try:
             config = json.loads(args.config.expanduser().read_text(encoding="utf-8"))
@@ -253,6 +355,33 @@ def run(argv: list[str] | None = None, now: datetime | None = None) -> RunResult
     try:
         output = args.output_dir.expanduser().resolve()
         note = output / f"{day}.md"
+        if args.preview:
+            threads = export_day(args.agentsview_dir, day, args.day_start, sync=True,
+                                 timezone=args.timezone)["conversations"]
+            conversations = Counter(thread["source"] for thread in threads)
+            source_messages = Counter()
+            sessions = []
+            for thread in threads:
+                messages = thread["messages"]
+                source_messages[thread["source"]] += len(messages)
+                first = next((message for message in messages if message["role"] == "user"), messages[0])
+                snippet = " ".join(first["text"].split())
+                sessions.append({
+                    "id": thread["id"], "source": thread["source"],
+                    "snippet": snippet[:120] + ("…" if len(snippet) > 120 else ""),
+                    "messages": len(messages), "partial": thread["coverage"] == "partial",
+                })
+            print(json.dumps({
+                "sources": {
+                    source: {"conversations": count, "messages": source_messages[source]}
+                    for source, count in conversations.items()
+                },
+                "sessions": sessions,
+                "messages": sum(source_messages.values()),
+                "partial": sum(thread["coverage"] == "partial" for thread in threads),
+                "existing": note.exists() or note.is_symlink(),
+            }))
+            return RunResult(0, "preview")
         output.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Hold the lock through publication so overlapping invocations share one result.
         directory = os.open(output, os.O_RDONLY | os.O_DIRECTORY)
@@ -262,9 +391,7 @@ def run(argv: list[str] | None = None, now: datetime | None = None) -> RunResult
                 print(f"{day} already published at {note}")
                 return RunResult(0, "existing")
             if args.scheduled:
-                verified = (VERIFIED_PROVIDERS.read_text(encoding="utf-8").split()
-                            if VERIFIED_PROVIDERS.is_file() else [])
-                if args.provider not in verified:
+                if args.provider not in verified_providers():
                     raise DiaryError(f"{args.provider} has not been verified on this Mac for scheduled runs")
             data = export_day(args.agentsview_dir, day, args.day_start, sync=True,
                               timezone=args.timezone)
@@ -310,7 +437,7 @@ def run(argv: list[str] | None = None, now: datetime | None = None) -> RunResult
 
 
 def main() -> int:
-    if "-h" in sys.argv[1:] or "--help" in sys.argv[1:]:
+    if {"-h", "--help", "--preview", "--providers"}.intersection(sys.argv[1:]):
         return run().code
     # The app reads a small status record; it never contains source conversations.
     status_path = DATA_HOME / "last-run.json"

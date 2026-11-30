@@ -105,14 +105,18 @@ def add_selection_arguments(parser: argparse.ArgumentParser) -> None:
         os.environ.get("AGENTSVIEW_DATA_DIR", Path.home() / ".agentsview")))
 
 
+def find_agentsview_binary() -> str | None:
+    bundled = os.environ.get("DIARY_AGENTSVIEW_BINARY")
+    if bundled:
+        return bundled if os.access(bundled, os.X_OK) else None
+    return shutil.which("agentsview") or shutil.which(str(PROJECT / "data/bin/agentsview"))
+
+
 def sync_archive(archive: Path) -> None:
     bundled = os.environ.get("DIARY_AGENTSVIEW_BINARY")
-    binary = bundled if bundled and os.access(bundled, os.X_OK) else None
+    binary = find_agentsview_binary()
     if bundled and not binary:
         raise DiaryError("Diary's bundled AgentsView is missing or cannot be executed")
-    binary = binary or shutil.which("agentsview")
-    if not binary:
-        binary = shutil.which(str(PROJECT / "data/bin/agentsview"))
     if not binary:
         raise DiaryError("AgentsView is required to sync the archive")
     try:
