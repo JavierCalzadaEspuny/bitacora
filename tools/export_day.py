@@ -27,6 +27,7 @@ ACTIVE_SOURCES = frozenset({
     "claude", "codex", "gemini", "antigravity", "antigravity-cli",
     "deepseek-harness", "deepseek-tui", "claude-ai", "gemini-apps",
 })
+SYNC_TIMEOUT = 600
 
 
 class DiaryError(Exception):
@@ -163,11 +164,11 @@ def sync_archive(archive: Path) -> None:
             # A shared archive may already have a daemon from another installation.
             # Avoid silently handing its database to a different AgentsView version.
             status = subprocess.run([binary, "daemon", "status"], env=env,
-                                    capture_output=True, text=True, check=True)
+                                    capture_output=True, text=True, check=True, timeout=15)
             match = re.search(r"(?m)^\s*version:\s*(\S+)", status.stdout)
             if match:
                 version = subprocess.run([binary, "--version"], capture_output=True,
-                                         text=True, check=True)
+                                         text=True, check=True, timeout=15)
                 expected = re.search(r"\bv[0-9]+\.[0-9]+\.[0-9]+(?:[-+][^\s]+)?", version.stdout)
                 if not expected or match.group(1) != expected.group(0):
                     raise DiaryError("The selected archive is in use by a different AgentsView version. "
@@ -176,8 +177,10 @@ def sync_archive(archive: Path) -> None:
             [binary, "source", "sync", "--rescan"],
             env=env,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            check=True,
+            check=True, timeout=SYNC_TIMEOUT,
         )
+    except subprocess.TimeoutExpired:
+        raise DiaryError("AgentsView sync timed out; no diary was created. Please retry.") from None
     except subprocess.CalledProcessError as error:
         raise DiaryError(
             f"AgentsView sync failed with exit code {error.returncode}. "

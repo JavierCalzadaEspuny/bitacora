@@ -18,13 +18,14 @@ generation; Bitácora does not upload them to GitHub. Existing diary files are
 preserved. If sync or extraction fails, or there are no conversations, Bitácora
 stops before calling the provider.
 
-To regenerate an existing entry, use `--replace`. Bitácora saves a timestamped
-backup alongside the entry before replacing it. The original remains in place
-if generation or validation fails.
+To regenerate an existing entry, use `--replace`. Bitácora keeps a timestamped
+backup alongside the replacement. The original remains in place if generation
+or validation fails. If the backup cannot be created after replacement on macOS,
+the previous entry is preserved in a temporary file and its path is reported.
 
 An entry generated before its day ends is marked as a preview. When the daily
 schedule runs after that day closes, it can replace the matching preview with a
-complete entry and saves a backup first. The schedule processes the latest
+complete entry and keeps a backup. The schedule processes the latest
 completed day; changing the day boundary or time zone protects older previews
 from automatic replacement.
 
@@ -85,9 +86,11 @@ exclusion should also be verified before unattended use.
 
 ## Daily schedule
 
-Enable the daily schedule in the app's Settings. The schedule uses the Mac's
-local clock; choose the same time zone for the diary boundary if they should
-coincide. Check `daily.log` and `daily-error.log` under
+Enable the daily schedule in the app's Settings. Bitácora checks every 15
+minutes whether the day has ended in the selected time zone. Generation starts
+up to 15 minutes after the boundary while the Mac is awake, or after it wakes.
+Each day is attempted once automatically; a failed run can be retried manually.
+Check `daily.log` and `daily-error.log` under
 `~/Library/Application Support/Diary/logs` after the first scheduled run or wake.
 
 ## Verify providers before unattended use

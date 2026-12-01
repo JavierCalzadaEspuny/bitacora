@@ -8,8 +8,8 @@ manual workflow run builds an artifact without publishing a release.
 
 ## Signing and notarization
 
-Use a signed and notarized app for public distribution so Gatekeeper
-can verify it. Configure these repository settings:
+Developer ID signing and notarization are optional. To enable them, configure
+these repository settings:
 
 - Variable `APPLE_DEVELOPER_IDENTITY`: the Developer ID Application identity.
 - Variable `APPLE_TEAM_ID`: the Apple Developer team identifier.

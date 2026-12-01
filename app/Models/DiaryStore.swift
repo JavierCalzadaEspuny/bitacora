@@ -43,6 +43,7 @@ final class DiaryStore {
     private(set) var lastRun: LastRunRecord?
     private(set) var working = false
     private(set) var saving = false
+    var settingsSaving = false
     private(set) var workingMessage = ""
     var notice: StatusNotice?
     var settingsNotice: StatusNotice?
@@ -129,6 +130,21 @@ final class DiaryStore {
 
     var hasUnsavedChanges: Bool {
         currentSnapshot != savedSnapshot
+    }
+
+    func applySaved(_ snapshot: Snapshot) {
+        provider = snapshot.provider
+        model = snapshot.model
+        effort = snapshot.effort
+        hour = snapshot.hour
+        minute = snapshot.minute
+        timezone = snapshot.timezone
+        output = snapshot.output
+        archive = snapshot.archive
+        instructions = snapshot.instructions
+        useDefaultInstructions = snapshot.useDefaultInstructions
+        scheduled = snapshot.scheduled
+        savedSnapshot = snapshot
     }
 
     var selectedProvider: ProviderInfo? {
@@ -253,6 +269,32 @@ final class DiaryStore {
         lastRun = record
     }
 
+    func retryScheduled(date: String) {
+        guard !working, !settingsSaving, date <= dateKey(for: latestClosedDay()),
+              let command = DiaryEnvironment.engineCommand() else { return }
+        working = true
+        workingMessage = "Retrying entry for \(date)…"
+        notice = nil
+        let args = command.prefix + ["--config", DiaryEnvironment.configURL.path, "--scheduled", "--date", date]
+        Task.detached {
+            let result = DiaryEnvironment.execute(command.binary, args)
+            await MainActor.run {
+                self.working = false
+                self.workingMessage = ""
+                self.refreshLastRun()
+                self.refreshEntries()
+                let detail = result.output.isEmpty ? "The process exited with code \(result.code)." : result.output
+                if result.code == 0 {
+                    let state = self.lastRun?.state
+                    let title = state == "existing" ? "Entry already exists" : state == "empty" ? "No conversations" : "Entry ready"
+                    self.notice = StatusNotice(kind: state == "finished" ? .success : .info, title: title, detail: detail)
+                } else {
+                    self.notice = StatusNotice(kind: .error, title: "Generation failed", detail: detail)
+                }
+            }
+        }
+    }
+
     func refreshEntries() {
         Task {
             await loadEntries()
@@ -277,7 +319,7 @@ final class DiaryStore {
             do {
                 urls = try fm.contentsOfDirectory(
                     at: folderURL,
-                    includingPropertiesForKeys: [.fileSizeKey],
+                    includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
                     options: [.skipsHiddenFiles]
                 )
             } catch {
@@ -299,12 +341,13 @@ final class DiaryStore {
                 let stem = url.deletingPathExtension().lastPathComponent
                 guard let parsedDate = formatter.date(from: stem),
                       formatter.string(from: parsedDate) == stem else { return nil }
-                let values = try? url.resourceValues(forKeys: [.fileSizeKey])
+                let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
                 return DiaryEntry(
                     id: stem,
                     url: url,
                     date: parsedDate,
-                    sizeBytes: values?.fileSize ?? 0
+                    sizeBytes: values?.fileSize ?? 0,
+                    modifiedAt: values?.contentModificationDate
                 )
             }
             .sorted { $0.id > $1.id }
@@ -357,26 +400,27 @@ final class DiaryStore {
         }
     }
 
-    func save() {
+    func save(onSuccess: @escaping @MainActor (Snapshot) -> Void, onFinish: @escaping @MainActor () -> Void) {
         guard !saving else { return }
         if scheduled && !providersLoaded {
             saving = true
             Task {
                 await refreshProviders()
                 saving = false
-                performSave()
+                performSave(onSuccess: onSuccess, onFinish: onFinish)
             }
             return
         }
-        performSave()
+        performSave(onSuccess: onSuccess, onFinish: onFinish)
     }
 
-    private func performSave() {
+    private func performSave(onSuccess: @escaping @MainActor (Snapshot) -> Void, onFinish: @escaping @MainActor () -> Void) {
         guard !saving else { return }
         do {
             try validate(forSchedule: scheduled)
         } catch {
             settingsNotice = StatusNotice(kind: .error, title: "Needs attention", detail: error.localizedDescription)
+            onFinish()
             return
         }
 
@@ -404,11 +448,13 @@ final class DiaryStore {
             }
             await MainActor.run {
                 self.saving = false
+                onFinish()
                 switch result {
-                case .success(let detail):
+                case .success:
                     self.savedSnapshot = snapshot
-                    self.settingsNotice = StatusNotice(kind: .success, title: "Settings saved", detail: detail)
+                    self.settingsNotice = nil
                     self.refreshEntries()
+                    onSuccess(snapshot)
                 case .failure(let error):
                     self.settingsNotice = StatusNotice(kind: .error, title: "Needs attention", detail: error.localizedDescription)
                 }
@@ -436,7 +482,7 @@ final class DiaryStore {
     }
 
     func generate(date: String? = nil, replace: Bool = false) {
-        guard !working else { return }
+        guard !working, !settingsSaving else { return }
         if !providersLoaded {
             working = true
             workingMessage = "Checking installed agents…"
@@ -452,7 +498,7 @@ final class DiaryStore {
     }
 
     private func performGenerate(date: String? = nil, replace: Bool = false) {
-        guard !working else { return }
+        guard !working, !settingsSaving else { return }
         do {
             try validate(forSchedule: false, forGeneration: true)
         } catch {

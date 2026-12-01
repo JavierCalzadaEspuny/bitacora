@@ -5,19 +5,15 @@ struct StatusBannerView: View {
     let workingMessage: String
     let notice: StatusNotice?
     let onDismiss: () -> Void
+    @State private var showingDetails = false
 
     var body: some View {
         if working {
             HStack(spacing: 10) {
                 ProgressView()
                     .controlSize(.small)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(workingMessage.isEmpty ? "Working…" : workingMessage)
-                        .font(.subheadline.weight(.medium))
-                    Text("Reading conversations and writing your diary entry.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                Text(workingMessage.isEmpty ? "Working…" : workingMessage)
+                    .font(.subheadline.weight(.medium))
                 Spacer()
             }
             .padding(.horizontal, 16)
@@ -29,16 +25,28 @@ struct StatusBannerView: View {
                 Image(systemName: notice.systemImage)
                     .foregroundStyle(notice.tint)
                     .padding(.top, 2)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(notice.title)
-                        .font(.subheadline.weight(.medium))
-                    Text(notice.detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .lineLimit(4)
-                }
+                Text(isShort(notice.detail) ? notice.detail : notice.title)
+                    .font(.subheadline.weight(.medium))
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
+                if !isShort(notice.detail) {
+                    Button("Details") { showingDetails = true }
+                        .popover(isPresented: $showingDetails) {
+                            ViewThatFits(in: .vertical) {
+                                Text(notice.detail)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                ScrollView {
+                                    Text(notice.detail)
+                                        .textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            .frame(width: 328, alignment: .leading)
+                            .frame(maxHeight: 148, alignment: .topLeading)
+                            .padding(16)
+                        }
+                }
                 Button("Dismiss", systemImage: "xmark", action: onDismiss)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
@@ -49,5 +57,9 @@ struct StatusBannerView: View {
             .background(.regularMaterial)
             .overlay(alignment: .bottom) { Divider() }
         }
+    }
+
+    private func isShort(_ detail: String) -> Bool {
+        detail.count <= 100 && !detail.contains("\n")
     }
 }

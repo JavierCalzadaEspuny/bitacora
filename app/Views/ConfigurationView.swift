@@ -2,10 +2,23 @@ import SwiftUI
 
 struct ConfigurationView: View {
     @Bindable var store: DiaryStore
+    @Binding var appearance: AppAppearance
+    let savedAppearance: AppAppearance
+    let isBusy: Bool
+    let onSaved: (DiaryStore.Snapshot) -> Void
+    let onSaving: (Bool) -> Void
+    @Environment(\.dismiss) private var dismiss
     @State private var showInstructionsEditor = false
 
     var body: some View {
         Form {
+            Section("Appearance") {
+                Picker("Appearance", selection: $appearance) {
+                    ForEach(AppAppearance.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+            }
             writingSection
             instructionsSection
             storageSection
@@ -13,6 +26,7 @@ struct ConfigurationView: View {
             lastRunSection
         }
         .formStyle(.grouped)
+        .disabled(store.saving || isBusy)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             footerBar
         }
@@ -30,20 +44,23 @@ struct ConfigurationView: View {
     private var writingSection: some View {
         Section {
             HStack {
-                Picker("Agent", selection: $store.provider) {
+                Picker("Agent", selection: Binding(
+                    get: { store.provider },
+                    set: { provider in
+                        guard provider != store.provider else { return }
+                        store.provider = provider
+                        if !store.availableEfforts.contains(store.effort) {
+                            store.effort = ""
+                        }
+                        store.model = ""
+                    }
+                )) {
                     Text("Select…").tag("")
                     ForEach(store.providers) { option in
                         Text(option.available ? option.title : "\(option.title) (Not installed)")
                             .tag(option.id)
                     }
                 }
-                .onChange(of: store.provider) {
-                    if !store.availableEfforts.contains(store.effort) {
-                        store.effort = ""
-                    }
-                    store.model = ""
-                }
-
                 Button("Refresh Agents", systemImage: "arrow.clockwise") {
                     Task { await store.refreshProviders() }
                 }
@@ -248,7 +265,7 @@ struct ConfigurationView: View {
         VStack(spacing: 0) {
             Divider()
             HStack(spacing: 12) {
-                if store.hasUnsavedChanges {
+                if store.hasUnsavedChanges || appearance != savedAppearance {
                     Label("Unsaved changes", systemImage: "circle.fill")
                         .font(.caption)
                         .foregroundStyle(.orange)
@@ -263,14 +280,18 @@ struct ConfigurationView: View {
                 Button("Reset") {
                     store.resetFields()
                 }
-                .disabled(store.working || store.saving)
+                .disabled(isBusy || store.saving)
 
                 Button("Save") {
-                    store.save()
+                    onSaving(true)
+                    store.save(onSuccess: { snapshot in
+                        onSaved(snapshot)
+                        dismiss()
+                    }, onFinish: { onSaving(false) })
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut("s", modifiers: .command)
-                .disabled(store.working || store.saving)
+                .disabled(isBusy || store.saving)
                 .help("Save settings (⌘S)")
             }
             .padding(.horizontal, 20)

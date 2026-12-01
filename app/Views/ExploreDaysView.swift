@@ -82,9 +82,10 @@ struct ExploreDaysView: View {
         .onChange(of: store.timezone) { selectionSettingsChanged() }
         .onChange(of: store.hour) { selectionSettingsChanged() }
         .onChange(of: store.minute) { selectionSettingsChanged() }
+        .onChange(of: store.archive) { clearPreview() }
+        .onChange(of: store.output) { clearPreview() }
         .onDisappear {
-            previewTask?.cancel()
-            previewTask = nil
+            clearPreview()
         }
         .alert(entryExists ? "Replace existing entry?" : "Generate a preview?", isPresented: $confirmingGeneration) {
             Button("Cancel", role: .cancel) { }
@@ -257,7 +258,7 @@ struct ExploreDaysView: View {
                 }
             }
             .buttonStyle(.borderedProminent)
-            .disabled(checking || store.working || preview?.conversations == 0)
+            .disabled(checking || store.working || store.settingsSaving || preview?.conversations == 0)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)

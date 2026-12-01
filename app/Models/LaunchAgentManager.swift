@@ -18,6 +18,13 @@ enum LaunchAgentManager {
         engineCommand: EngineCommand?
     ) throws -> String {
         let fm = FileManager.default
+        if scheduled {
+            let appPath = Bundle.main.bundleURL.resolvingSymlinksInPath().path
+            let temporaryPaths = ["/private/tmp", "/tmp", fm.temporaryDirectory.resolvingSymlinksInPath().path]
+            guard !temporaryPaths.contains(where: { appPath == $0 || appPath.hasPrefix($0 + "/") }) else {
+                throw SettingsError.message("Open Bitácora from Applications to enable the daily schedule.")
+            }
+        }
         let oldConfig = try? Data(contentsOf: DiaryEnvironment.configURL)
         let oldInstructions = try? Data(contentsOf: DiaryEnvironment.userInstructionsURL)
         let oldAgent = try? Data(contentsOf: DiaryEnvironment.agentURL)
@@ -27,7 +34,7 @@ enum LaunchAgentManager {
 
         do {
             let plistData = scheduled
-                ? try makeSchedulePlist(hour: hour, minute: minute, engineCommand: engineCommand)
+                ? try makeSchedulePlist(engineCommand: engineCommand)
                 : nil
 
             try fm.createDirectory(at: DiaryEnvironment.logsURL, withIntermediateDirectories: true)
@@ -35,7 +42,7 @@ enum LaunchAgentManager {
             if let plistData, wasLoaded, oldAgent == plistData {
                 try persistConfiguration(configuration, customInstructions: customInstructions)
                 try? fm.removeItem(at: legacyBinURL)
-                return "Bitácora will run daily at \(String(format: "%02d:%02d", hour, minute)) in \(configuration.timezone)."
+                return "Bitácora will check for the completed day after \(String(format: "%02d:%02d", hour, minute)) in \(configuration.timezone)."
             }
 
             try fm.createDirectory(
@@ -74,7 +81,7 @@ enum LaunchAgentManager {
                 loadedNew = true
                 try plistData.write(to: DiaryEnvironment.agentURL, options: .atomic)
                 try? fm.removeItem(at: legacyBinURL)
-                return "Bitácora will run daily at \(String(format: "%02d:%02d", hour, minute)) in \(configuration.timezone)."
+                return "Bitácora will check for the completed day after \(String(format: "%02d:%02d", hour, minute)) in \(configuration.timezone)."
             } else {
                 if fm.fileExists(atPath: DiaryEnvironment.agentURL.path) {
                     try fm.removeItem(at: DiaryEnvironment.agentURL)
@@ -121,8 +128,6 @@ enum LaunchAgentManager {
     }
 
     private static func makeSchedulePlist(
-        hour: Int,
-        minute: Int,
         engineCommand: EngineCommand?
     ) throws -> Data {
         guard let command = engineCommand else {
@@ -151,7 +156,7 @@ enum LaunchAgentManager {
             "ProcessType": "Background",
             "ProgramArguments": programArguments,
             "EnvironmentVariables": environment,
-            "StartCalendarInterval": ["Hour": hour, "Minute": minute],
+            "StartCalendarInterval": [0, 15, 30, 45].map { ["Minute": $0] },
             "RunAtLoad": true,
             "StandardOutPath": DiaryEnvironment.logsURL.appendingPathComponent("daily.log").path,
             "StandardErrorPath": DiaryEnvironment.logsURL.appendingPathComponent("daily-error.log").path,

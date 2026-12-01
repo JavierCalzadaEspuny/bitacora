@@ -105,7 +105,7 @@ enum DiaryEnvironment {
             return EngineCommand(binary: bundledEnginePath, prefix: [])
         }
         guard let python = executable("python3") else { return nil }
-        return EngineCommand(binary: python, prefix: [runtimePath + "/tools/run_diary.py"])
+        return EngineCommand(binary: python, prefix: ["-B", runtimePath + "/tools/run_diary.py"])
     }
 
     static func defaultInstructionsText() -> String {

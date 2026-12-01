@@ -50,6 +50,7 @@ VERIFIED_PROVIDERS = DATA_HOME / "verified-providers"
 AGENT_TIMEOUT = 3600
 MODEL_DISCOVERY_TIMEOUT = 5
 RENAME_EXCL = 0x00000004  # macOS <sys/stdio.h>
+RENAME_SWAP = 0x00000002
 
 
 def verified_providers() -> set[str]:
@@ -285,6 +286,7 @@ def publish(note: Path, response: str, replace: bool = False, original: bytes | 
         mode="w", encoding="utf-8", dir=note.parent, prefix=f".{note.name}.", delete=False,
     )
     pending = Path(temp.name)
+    preserve_pending = False
     try:
         with temp:
             temp.write(response.strip() + "\n")
@@ -292,9 +294,24 @@ def publish(note: Path, response: str, replace: bool = False, original: bytes | 
             if note.is_symlink() or not note.is_file() or note.read_bytes() != original:
                 raise DiaryError("The existing entry changed during generation; it was not replaced.")
             backup = note.with_name(f"{note.stem}.backup-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}.md")
-            with backup.open("xb") as saved:
-                saved.write(original)
-            os.replace(pending, note)
+            if sys.platform == "darwin":
+                # Exchange atomically: the backup must contain the file actually displaced,
+                # including any edit made after the check above.
+                rename = ctypes.CDLL(None, use_errno=True).renamex_np
+                rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+                if rename(os.fsencode(pending), os.fsencode(note), RENAME_SWAP) != 0:
+                    error = ctypes.get_errno()
+                    raise OSError(error, os.strerror(error), note)
+                preserve_pending = True
+                try:
+                    os.link(pending, backup, follow_symlinks=False)
+                except OSError:
+                    raise DiaryError(f"Entry replaced, but its previous version remains at {pending}; move it to a safe location.") from None
+                preserve_pending = False
+            else:
+                with backup.open("xb") as saved:
+                    saved.write(original)
+                os.replace(pending, note)
         elif sys.platform == "darwin":
             # Publish with an exclusive rename so a concurrently created note survives.
             rename = ctypes.CDLL(None, use_errno=True).renamex_np
@@ -306,7 +323,8 @@ def publish(note: Path, response: str, replace: bool = False, original: bytes | 
             # The standard library has no portable exclusive rename.
             note.hardlink_to(pending)
     finally:
-        pending.unlink(missing_ok=True)
+        if not preserve_pending:
+            pending.unlink(missing_ok=True)
 
 
 class RunResult(NamedTuple):
@@ -318,7 +336,7 @@ def provisional_marker(day, day_start, timezone) -> str:
     return f"<!-- bitacora: provisional v1 {day} {day_start.isoformat(timespec='minutes')} {timezone.key} -->\n"
 
 
-def run(argv: list[str] | None = None, now: datetime | None = None) -> RunResult:
+def run(argv: list[str] | None = None, now: datetime | None = None, on_day=None, on_selected=None) -> RunResult:
     parser = argparse.ArgumentParser(description=__doc__)
     add_selection_arguments(parser)
     parser.add_argument("--provider", choices=PROVIDERS, default="codex")
@@ -331,9 +349,11 @@ def run(argv: list[str] | None = None, now: datetime | None = None) -> RunResult
     parser.add_argument("--preview", action="store_true", help="Sync and report daily coverage without generating a diary")
     parser.add_argument("--providers", action="store_true", help="Report supported agent CLIs, availability, verification, and models as JSON")
     parser.add_argument("--scheduled", action="store_true", help="Apply the LaunchAgent timing and provider checks")
-    parser.add_argument("--replace", action="store_true", help="Replace an existing entry after saving a backup")
+    parser.add_argument("--replace", action="store_true", help="Replace an existing entry and keep a backup")
     parser.add_argument("--config", type=Path, help="Read app settings from this JSON file")
     args = parser.parse_args(argv)
+    if args.date is not None and on_selected is not None:
+        on_selected(args.date)
     if args.providers:
         print(json.dumps(inspect_providers(), ensure_ascii=False))
         return RunResult(0, "providers")
@@ -373,9 +393,14 @@ def run(argv: list[str] | None = None, now: datetime | None = None) -> RunResult
         print("Waiting for the scheduled day boundary.")
         return RunResult(0, "waiting")
     day = args.date or latest_closed_day(local, args.day_start, args.timezone)
+    if on_selected is not None:
+        on_selected(day)
     cutoff = local.astimezone(UTC)
     day_end = day_boundary(day + timedelta(days=1), args.day_start, args.timezone)
     day_start = day_boundary(day, args.day_start, args.timezone)
+    if args.scheduled and cutoff < day_end:
+        print(f"{day} has not ended; no entry was generated.", file=sys.stderr)
+        return RunResult(1, "failed")
     provisional = not args.scheduled and day_start <= cutoff < day_end
     marker = provisional_marker(day, args.day_start, args.timezone)
     try:
@@ -433,6 +458,9 @@ def run(argv: list[str] | None = None, now: datetime | None = None) -> RunResult
             if args.scheduled:
                 if args.provider not in verified_providers():
                     raise DiaryError(f"{args.provider} has not been verified on this Mac for scheduled runs")
+            if on_day is not None and on_day(day, args.scheduled, args.date is not None,
+                                            args.day_start, args.timezone) is False:
+                return RunResult(0, "skipped")
             data = export_day(args.agentsview_dir, day, args.day_start, sync=True,
                               timezone=args.timezone)
             threads = data["conversations"]
@@ -484,6 +512,23 @@ def main() -> int:
     # The app reads a small status record; it never contains source conversations.
     status_path = DATA_HOME / "last-run.json"
     capture = io.StringIO()
+    run_day = None
+    scheduled = "--scheduled" in sys.argv[1:]
+    automatic = scheduled and not any(arg == "--date" or arg.startswith("--date=") for arg in sys.argv[1:])
+    started_run = False
+    try:
+        DATA_HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock = os.open(DATA_HOME / ".generation.lock", os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(lock)
+            if not automatic:
+                print("Another diary generation is already running.", file=sys.stderr)
+            return 0 if automatic else 1
+    except OSError:
+        print("Could not acquire the diary generation lock.", file=sys.stderr)
+        return 1
 
     class Tee:
         def __init__(self, stream):
@@ -502,7 +547,7 @@ def main() -> int:
             with NamedTemporaryFile(mode="w", encoding="utf-8", dir=status_path.parent,
                                     prefix=".last-run-", delete=False) as file:
                 pending = Path(file.name)
-                json.dump({"state": state, "detail": detail, "updated_at": datetime.now(UTC).isoformat(), "pid": str(os.getpid())}, file)
+                json.dump({"state": state, "detail": detail, "updated_at": datetime.now(UTC).isoformat(), "pid": str(os.getpid()), "date": run_day, "scheduled": scheduled}, file)
             try:
                 os.replace(pending, status_path)
             finally:
@@ -510,15 +555,48 @@ def main() -> int:
         except OSError:
             pass
 
-    record("running", "Creating diary")
+    def selected(day):
+        nonlocal run_day
+        run_day = day.isoformat()
+
+    def started(day, is_scheduled, explicit_date, day_start, timezone):
+        nonlocal run_day, scheduled, started_run
+        run_day, scheduled = day.isoformat(), is_scheduled
+        if is_scheduled and not explicit_date:
+            state_path = DATA_HOME / "scheduled-attempts.json"
+            try:
+                attempts = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else []
+                if not isinstance(attempts, list) or not all(isinstance(item, str) for item in attempts):
+                    raise ValueError("Invalid schedule state")
+                key = f"{day} {day_start.isoformat(timespec='minutes')} {timezone.key}"
+                if key in attempts:
+                    return False
+                with NamedTemporaryFile(mode="w", encoding="utf-8", dir=DATA_HOME,
+                                        prefix=".schedule-", delete=False) as file:
+                    pending = Path(file.name)
+                    json.dump((attempts + [key])[-64:], file)
+                try:
+                    os.replace(pending, state_path)
+                finally:
+                    pending.unlink(missing_ok=True)
+            except (OSError, UnicodeError, ValueError):
+                raise DiaryError("Could not record the scheduled attempt; generation was not started") from None
+        started_run = True
+        record("running", "Creating diary")
+        return True
+
+    if not automatic:
+        record("running", "Creating diary")
     result = RunResult(1, "failed")
     try:
         with contextlib.redirect_stdout(Tee(sys.stdout)), contextlib.redirect_stderr(Tee(sys.stderr)):
-            result = run()
+            result = run(on_day=started, on_selected=selected)
         return result.code
     finally:
-        detail = capture.getvalue().strip() or ("Finished" if result.code == 0 else "Diary stopped unexpectedly")
-        record(result.state, detail[-4000:])
+        if not automatic or started_run or result.state == "failed":
+            detail = capture.getvalue().strip() or ("Finished" if result.code == 0 else "Diary stopped unexpectedly")
+            record(result.state, detail[-4000:])
+        os.close(lock)
 
 
 if __name__ == "__main__":

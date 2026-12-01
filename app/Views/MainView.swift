@@ -3,8 +3,9 @@ import SwiftUI
 struct MainView: View {
     let store: DiaryStore
     @Binding var selectedSection: AppSection
-    @Binding var appearance: AppAppearance
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var dismissedFailure: LastRunRecord?
 
     private var statusSubtitle: String {
         var parts: [String] = [
@@ -25,6 +26,32 @@ struct MainView: View {
                 onDismiss: { store.notice = nil }
             )
 
+            if !store.working, store.notice == nil, let record = store.lastRun,
+               record.isFailed, record != dismissedFailure {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                    Text(record.configurationFailed ? "Check your settings" : (record.scheduled == true ? "Daily generation failed" : "Last generation failed"))
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(2)
+                    Spacer()
+                    if let date = record.retryDate,
+                       date <= store.dateKey(for: store.latestClosedDay()) {
+                        Button("Try Again") { store.retryScheduled(date: date) }
+                            .disabled(store.settingsSaving)
+                    }
+                    Button(record.configurationFailed ? "Open Settings" : "Details") { openSettings() }
+                    Button("Dismiss", systemImage: "xmark") { dismissedFailure = record }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.regularMaterial)
+                .overlay(alignment: .bottom) { Divider() }
+            }
+
             sectionContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -41,41 +68,12 @@ struct MainView: View {
                 .labelsHidden()
             }
 
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    store.generate()
-                } label: {
-                    if store.working {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Label("Generate", systemImage: "square.and.pencil")
-                    }
-                }
-                .disabled(store.working)
-                .help("Generate the latest completed diary entry (⌘R)")
-
+            ToolbarItem(placement: .primaryAction) {
                 Button("Open Folder", systemImage: "folder") {
                     store.openDiariesFolder()
                 }
                 .labelStyle(.iconOnly)
                 .help("Open diary destination folder (⌘O)")
-            }
-
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Picker("Appearance", selection: $appearance) {
-                        ForEach(AppAppearance.allCases) { mode in
-                            Label(mode.title, systemImage: mode.systemImage)
-                                .tag(mode)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                } label: {
-                    Label("Appearance", systemImage: appearance.systemImage)
-                }
-                .labelStyle(.iconOnly)
-                .help("Appearance: \(appearance.title)")
             }
 
             ToolbarItem(placement: .primaryAction) {
@@ -96,6 +94,9 @@ struct MainView: View {
             store.refreshLastRun()
             await store.loadEntries()
             await store.refreshProviders()
+        }
+        .onChange(of: scenePhase) {
+            if scenePhase == .active { store.refreshLastRun() }
         }
     }
 

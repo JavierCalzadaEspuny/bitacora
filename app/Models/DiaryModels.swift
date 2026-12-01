@@ -152,12 +152,16 @@ struct LastRunRecord: Decodable, Equatable, Sendable {
     let detail: String
     let updatedAt: String?
     let pid: String?
+    let date: String?
+    let scheduled: Bool?
 
     enum CodingKeys: String, CodingKey {
         case state
         case detail
         case updatedAt = "updated_at"
         case pid
+        case date
+        case scheduled
     }
 
     var effectiveState: String {
@@ -173,6 +177,22 @@ struct LastRunRecord: Decodable, Equatable, Sendable {
 
     var isFailed: Bool {
         effectiveState == "failed" || effectiveState == "interrupted"
+    }
+
+    var configurationFailed: Bool {
+        isFailed && detail.hasPrefix("Invalid Diary configuration:")
+    }
+
+    var retryDate: String? {
+        if configurationFailed { return nil }
+        if scheduled == true { return date }
+        guard scheduled == nil, isFailed else { return nil }
+        return detail.split(separator: "\n").compactMap { line in
+            guard line.count >= 18, line.dropFirst(10).hasPrefix(" failed.") else { return nil }
+            let candidate = String(line.prefix(10))
+            guard candidate.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil else { return nil }
+            return candidate
+        }.first
     }
 
     var label: String {
@@ -210,7 +230,7 @@ struct LastRunRecord: Decodable, Equatable, Sendable {
         guard let updatedAt else { return "" }
         let date = (try? Date(updatedAt, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true).timeZone(separator: .colon)))
             ?? (try? Date(updatedAt, strategy: .iso8601))
-        return date?.formatted(date: .abbreviated, time: .shortened) ?? ""
+        return date?.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(Locale(identifier: "en_US"))) ?? ""
     }
 }
 
@@ -219,13 +239,14 @@ struct DiaryEntry: Identifiable, Equatable, Hashable, Sendable {
     let url: URL
     let date: Date
     let sizeBytes: Int
+    let modifiedAt: Date?
 
     var displayTitle: String {
-        date.formatted(date: .abbreviated, time: .omitted)
+        date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(Locale(identifier: "en_US")))
     }
 
     var weekdaySubtitle: String {
-        date.formatted(.dateTime.weekday(.wide))
+        date.formatted(.dateTime.weekday(.wide).locale(Locale(identifier: "en_US")))
     }
 
     var formattedSize: String {

@@ -4,6 +4,7 @@ import SwiftUI
 struct EntriesView: View {
     let store: DiaryStore
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selectedEntryID: DiaryEntry.ID?
     @State private var searchText = ""
     @State private var markdownContent = ""
@@ -29,7 +30,7 @@ struct EntriesView: View {
 
     private var selectedEntry: DiaryEntry? {
         guard let selectedEntryID else { return filteredEntries.first }
-        return store.entries.first { $0.id == selectedEntryID } ?? filteredEntries.first
+        return filteredEntries.first { $0.id == selectedEntryID } ?? filteredEntries.first
     }
 
     var body: some View {
@@ -63,7 +64,7 @@ struct EntriesView: View {
                             store.generate()
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(store.working)
+                        .disabled(store.working || store.settingsSaving)
                     }
                 }
             } else {
@@ -83,9 +84,14 @@ struct EntriesView: View {
                 selectedEntryID = store.entries.first?.id
             }
         }
-        .onChange(of: store.entries) {
-            if selectedEntryID == nil || !store.entries.contains(where: { $0.id == selectedEntryID }) {
-                selectedEntryID = store.entries.first?.id
+        .onChange(of: filteredEntries) {
+            if selectedEntryID == nil || !filteredEntries.contains(where: { $0.id == selectedEntryID }) {
+                selectedEntryID = filteredEntries.first?.id
+            }
+        }
+        .onChange(of: scenePhase) {
+            if scenePhase == .active {
+                store.refreshEntries()
             }
         }
     }
@@ -155,14 +161,12 @@ struct EntriesView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(entry.displayTitle)
                             .font(.title3.bold())
-                        Text("\(entry.weekdaySubtitle) · \(entry.id).md")
+                        Text(([entry.weekdaySubtitle] + (isPreview ? ["Preview"] : []) + (entry.modifiedAt.map {
+                            ["Updated \($0.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(Locale(identifier: "en_US"))))"]
+                        } ?? [])).joined(separator: " · "))
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        if isPreview {
-                            Text("Preview")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                            .lineLimit(1)
                     }
                     Spacer()
                     Button("Open in Editor", systemImage: "arrow.up.forward.app") {
