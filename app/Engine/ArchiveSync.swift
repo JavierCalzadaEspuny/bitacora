@@ -62,7 +62,7 @@ enum ArchiveSync {
         return nil
     }
 
-    static func sync(archive: URL, ownArchive: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Diary/agentsview")) throws {
+    static func sync(archive: URL, ownArchive: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".bitacora/agentsview")) throws {
         guard let (binary, bundled) = executable() else {
             throw ArchiveError(message: "AgentsView is required to sync the archive.")
         }

@@ -4,8 +4,8 @@ project_dir="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 build_dir="${DIARY_BUILD_DIR:-$project_dir/build}"
 app_dir="$build_dir/Bitácora.app"
 rm -rf "$app_dir"
-mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources/DiaryRuntime"
-cp "$project_dir/INSTRUCTIONS.md" "$app_dir/Contents/Resources/DiaryRuntime/INSTRUCTIONS.md"
+mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources/BitacoraRuntime"
+cp "$project_dir/INSTRUCTIONS.md" "$app_dir/Contents/Resources/BitacoraRuntime/INSTRUCTIONS.md"
 cp "$project_dir/assets/Diary.icns" "$app_dir/Contents/Resources/Diary.icns"
 if [ -n "${DIARY_AGENTSVIEW_SOURCE:-}" ]; then
     cp "$DIARY_AGENTSVIEW_SOURCE" "$app_dir/Contents/MacOS/agentsview"
@@ -21,7 +21,7 @@ case "$version" in *[!0-9.]*|.*|*..*|*.) echo "Invalid version: $version" >&2; e
 plist="$app_dir/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Clear dict' "$plist"
 /usr/libexec/PlistBuddy -c 'Add :CFBundleExecutable string Diary' "$plist"
-/usr/libexec/PlistBuddy -c 'Add :CFBundleIdentifier string com.diary.app' "$plist"
+/usr/libexec/PlistBuddy -c 'Add :CFBundleIdentifier string com.bitacora.app' "$plist"
 /usr/libexec/PlistBuddy -c 'Add :CFBundleName string Bitácora' "$plist"
 /usr/libexec/PlistBuddy -c 'Add :CFBundleDisplayName string Bitácora' "$plist"
 /usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string Diary.icns' "$plist"
@@ -37,8 +37,8 @@ plist="$app_dir/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Add :NSRemovableVolumesUsageDescription string Bitácora saves and reads your Markdown diary entries if you choose a folder on an external drive.' "$plist"
 identity="${APPLE_DEVELOPER_IDENTITY:--}"
 if [ -x "$app_dir/Contents/MacOS/agentsview" ]; then
-    if [ "$identity" = '-' ]; then codesign --force --sign - --identifier com.diary.app.agentsview "$app_dir/Contents/MacOS/agentsview"; else codesign --force --options runtime --timestamp --sign "$identity" --identifier com.diary.app.agentsview "$app_dir/Contents/MacOS/agentsview"; fi
+    if [ "$identity" = '-' ]; then codesign --force --sign - --identifier com.bitacora.app.agentsview "$app_dir/Contents/MacOS/agentsview"; else codesign --force --options runtime --timestamp --sign "$identity" --identifier com.bitacora.app.agentsview "$app_dir/Contents/MacOS/agentsview"; fi
 fi
-if [ "$identity" = '-' ]; then codesign --force --sign - --identifier com.diary.app "$app_dir"; else codesign --force --options runtime --timestamp --sign "$identity" --identifier com.diary.app "$app_dir"; fi
+if [ "$identity" = '-' ]; then codesign --force --sign - --identifier com.bitacora.app "$app_dir"; else codesign --force --options runtime --timestamp --sign "$identity" --identifier com.bitacora.app "$app_dir"; fi
 codesign --verify --deep --strict --verbose=2 "$app_dir"
 printf 'Built %s\n' "$app_dir"

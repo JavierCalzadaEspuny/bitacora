@@ -3,12 +3,12 @@ import Foundation
 enum DiaryEnvironment {
     static let diaryHome: URL = {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Diary", isDirectory: true)
+            .appendingPathComponent(".bitacora", isDirectory: true)
     }()
 
     static let agentURL: URL = {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/LaunchAgents/com.diary.daily.plist")
+            .appendingPathComponent("Library/LaunchAgents/com.bitacora.daily.plist")
     }()
 
     static let configURL = diaryHome.appendingPathComponent("settings.json")
@@ -16,7 +16,7 @@ enum DiaryEnvironment {
     static let lastRunURL = diaryHome.appendingPathComponent("last-run.json")
     static let logsURL = diaryHome.appendingPathComponent("logs", isDirectory: true)
     static let defaultOutputPath = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Documents/Diaries").path
+        .appendingPathComponent("Documents/Bitácora").path
     static let defaultArchivePath = diaryHome.appendingPathComponent("agentsview").path
 
     /// macOS forgets permissions and schedules for apps run from a disk image, translocation, or a temporary folder.
@@ -41,7 +41,7 @@ enum DiaryEnvironment {
     }()
 
     static func defaultInstructionsText() -> String {
-        guard let url = Bundle.main.url(forResource: "INSTRUCTIONS", withExtension: "md", subdirectory: "DiaryRuntime") else {
+        guard let url = Bundle.main.url(forResource: "INSTRUCTIONS", withExtension: "md", subdirectory: "BitacoraRuntime") else {
             return ""
         }
         return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
@@ -53,7 +53,7 @@ enum DiaryEnvironment {
 
     /// The single generation path shared by manual runs, retries, and the schedule.
     @Sendable static func generate(day: ArchiveDay, instructions: String, model: String) async throws -> String {
-        guard let key = try OpenRouterKeychain.load() else {
+        guard let key = try OpenRouterKeyStore.load() else {
             throw DiaryEngineError.configuration("Add an OpenRouter API key in Settings.")
         }
         return try await OpenRouterClient.generate(day: day, instructions: instructions, model: model, key: key)
@@ -71,7 +71,7 @@ enum DiaryEnvironment {
                     "state": "failed", "detail": detail, "scheduled": true,
                     "updated_at": ISO8601DateFormatter().string(from: Date()), "pid": String(getpid()),
                 ]
-                try? FileManager.default.createDirectory(at: diaryHome, withIntermediateDirectories: true)
+                try? FileManager.default.createDirectory(at: diaryHome, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
                 if let data = try? JSONSerialization.data(withJSONObject: record) {
                     try? data.write(to: lastRunURL, options: .atomic)
                 }
@@ -110,7 +110,7 @@ extension DiaryEngine.Configuration {
             preflight = "Diary instructions could not be read. Check Bitácora Content in Settings."
         }
         do {
-            if try OpenRouterKeychain.load() == nil || !config.isOpenRouter
+            if try OpenRouterKeyStore.load() == nil || !config.isOpenRouter
                 || config.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 preflight = preflight ?? "Open Settings to add your OpenRouter API key and choose a model."
             }

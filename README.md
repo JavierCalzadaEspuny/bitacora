@@ -24,7 +24,7 @@ built-in instructions or customize them, and save entries to a folder you choose
 
 - **Entries reader** — Browse, filter, and read generated Markdown diaries inside the app or open them in your preferred editor.
 - **Days** — Inspect past days or the day in progress, review detected conversations and partial coverage, and generate entries on demand.
-- **Native macOS Settings (`⌘,`)** — Connects to OpenRouter using the macOS Keychain, searches available text models, configures custom instructions, selects storage and archive folders, and manages the daily `launchd` schedule.
+- **Native macOS Settings (`⌘,`)** — Connects to OpenRouter, searches available text models, configures custom instructions, selects storage and archive folders, and manages the daily `launchd` schedule.
 - **Pure Swift + AgentsView architecture** — Bundles AgentsView to import conversations from Codex, Claude Code, Antigravity, Gemini, and DeepSeek Harness, with zero Python or external CLI generator dependencies.
 
 ## Install the macOS app
@@ -49,7 +49,7 @@ provider key such as DeepSeek configured via OpenRouter BYOK).
 The daily schedule defaults to midnight and stays off until enabled in **Settings**.
 It checks the selected time zone every 15 minutes and runs after the day ends.
 Bitácora stores its own conversation archive in
-`~/Library/Application Support/Diary/agentsview`; an existing AgentsView archive
+`~/.bitacora/agentsview`; an existing AgentsView archive
 can be selected under **Storage** in **Settings**.
 
 Once Bitácora is in Applications, open it once so Spotlight can index it
@@ -57,9 +57,13 @@ Once Bitácora is in Applications, open it once so Spotlight can index it
 
 ## Privacy & data handling
 
-Bitácora stores settings, custom instructions, and run logs under
-`~/Library/Application Support/Diary`, and stores your OpenRouter API key in the
-macOS Keychain. Conversation text selected for an entry is sent only to
+Bitácora stores settings, custom instructions, run logs, and your OpenRouter API
+key under `~/.bitacora`. The key is stored unencrypted
+in `key` with owner-only permissions, not in the macOS Keychain. Other programs
+running as your user may be able to read it; use a dedicated OpenRouter key with
+a spending limit. After updating from a version that used Keychain, enter your
+API key again in Settings. The old Keychain item is not deleted automatically.
+Conversation text selected for an entry is sent only to
 OpenRouter and the model provider you choose for generation. Bitácora does not
 upload conversation data to GitHub or log conversations or API keys.
 

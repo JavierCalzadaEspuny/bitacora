@@ -2,7 +2,7 @@ import Foundation
 
 enum LaunchAgentManager {
     private static var domain: String { "gui/\(getuid())" }
-    private static var service: String { "\(domain)/com.diary.daily" }
+    private static var service: String { "\(domain)/com.bitacora.daily" }
 
     static func isScheduled() -> Bool {
         launchctl(["print", service]).code == 0
@@ -24,6 +24,7 @@ enum LaunchAgentManager {
 
         do {
             let plistData = scheduled ? try makeSchedulePlist() : nil
+            try fm.createDirectory(at: DiaryEnvironment.diaryHome, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try fm.createDirectory(at: DiaryEnvironment.logsURL, withIntermediateDirectories: true)
 
             if let plistData, wasLoaded, oldAgent == plistData {
@@ -68,7 +69,7 @@ enum LaunchAgentManager {
     }
 
     private static func persistConfiguration(_ configuration: DiaryConfiguration, customInstructions: String?) throws {
-        try FileManager.default.createDirectory(at: DiaryEnvironment.diaryHome, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: DiaryEnvironment.diaryHome, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         if let customInstructions {
             guard !customInstructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw SettingsError.message("Bitácora instructions cannot be empty.")
@@ -89,8 +90,8 @@ enum LaunchAgentManager {
             throw SettingsError.message("Open Bitácora as a macOS app to enable the daily schedule.")
         }
         let plist: [String: Any] = [
-            "Label": "com.diary.daily",
-            "AssociatedBundleIdentifiers": [Bundle.main.bundleIdentifier ?? "com.diary.app"],
+            "Label": "com.bitacora.daily",
+            "AssociatedBundleIdentifiers": [Bundle.main.bundleIdentifier ?? "com.bitacora.app"],
             "ProcessType": "Background",
             "ProgramArguments": [appExecutable.path, "--run-scheduled"],
             "EnvironmentVariables": ["PATH": DiaryEnvironment.searchPaths.joined(separator: ":")],

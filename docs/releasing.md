@@ -23,7 +23,7 @@ When signing and notarization credentials are configured, the workflow signs
 the bundled binaries, app, and disk image, then notarizes and staples the disk
 image. Without them, the build is ad-hoc signed and is not notarized. macOS may
 block its first launch, and the ad-hoc identity can change between builds, so
-folder and Keychain permissions must not be assumed to persist across updates. Keep
+folder permissions must not be assumed to persist across updates. Keep
 credentials in GitHub Actions secrets.
 
 ## Local packaging

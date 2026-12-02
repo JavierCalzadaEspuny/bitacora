@@ -97,13 +97,13 @@ struct MainView: View {
         .frame(minWidth: 680, minHeight: 500)
         .task {
             store.refreshLastRun()
-            store.refreshKeychainStatus()
+            store.refreshKeyStatus()
             await store.loadEntries()
         }
         .onChange(of: scenePhase) {
             if scenePhase == .active {
                 store.refreshLastRun()
-                store.refreshKeychainStatus()
+                store.refreshKeyStatus()
             }
         }
     }

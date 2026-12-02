@@ -29,7 +29,7 @@ final class DiaryStore {
 
     var apiKeyInput = ""
     private(set) var hasSavedAPIKey = false
-    private(set) var keychainError: String?
+    private(set) var keyStorageError: String?
     private(set) var availableModels: [OpenRouterModel] = []
     private(set) var loadingModels = false
     private(set) var modelsLoaded = false
@@ -76,7 +76,7 @@ final class DiaryStore {
         }
 
         savedSnapshot = currentSnapshot
-        refreshKeychainStatus()
+        refreshKeyStatus()
 
         if DiaryEnvironment.isRunningFromTemporaryLocation {
             notice = StatusNotice(
@@ -102,7 +102,7 @@ final class DiaryStore {
     }
 
     var isConfigured: Bool {
-        !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && hasSavedAPIKey && keychainError == nil
+        !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && hasSavedAPIKey && keyStorageError == nil
     }
 
     /// Short, calm label for the window subtitle (e.g. "deepseek-v4.1-flash").
@@ -125,7 +125,7 @@ final class DiaryStore {
             availableModels = models
             modelsLoaded = true
         }
-        refreshKeychainStatus()
+        refreshKeyStatus()
     }
 
     var dayStartDate: Date {
@@ -167,13 +167,13 @@ final class DiaryStore {
         entries.contains { $0.id == dateKey }
     }
 
-    func refreshKeychainStatus() {
+    func refreshKeyStatus() {
         do {
-            hasSavedAPIKey = try OpenRouterKeychain.load() != nil
-            keychainError = nil
+            hasSavedAPIKey = try OpenRouterKeyStore.load() != nil
+            keyStorageError = nil
         } catch {
             hasSavedAPIKey = false
-            keychainError = error.localizedDescription
+            keyStorageError = error.localizedDescription
         }
     }
 
@@ -189,7 +189,7 @@ final class DiaryStore {
             defer { self.loadingModels = false }
             // The catalog is public; a key is only sent when one is available.
             let typed = self.apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
-            let key = typed.isEmpty ? (try? OpenRouterKeychain.load()) ?? nil : typed
+            let key = typed.isEmpty ? (try? OpenRouterKeyStore.load()) ?? nil : typed
             do {
                 self.availableModels = try await OpenRouterClient.fetchModels(key: key)
                 if self.availableModels.isEmpty {
@@ -258,7 +258,7 @@ final class DiaryStore {
                 self.workingMessage = ""
                 self.refreshLastRun()
                 self.refreshEntries()
-                self.refreshKeychainStatus()
+                self.refreshKeyStatus()
                 let (kind, title): (StatusNotice.Kind, String) = switch result.state {
                 case _ where result.code != 0: (.error, "Generation failed")
                 case "empty": (.info, "No conversations")
@@ -368,7 +368,7 @@ final class DiaryStore {
                 throw SettingsError.message("Choose an OpenRouter model before generating or scheduling a diary.")
             }
             if apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                guard try OpenRouterKeychain.load() != nil else {
+                guard try OpenRouterKeyStore.load() != nil else {
                     throw SettingsError.message("Add an OpenRouter API key before generating or scheduling a diary.")
                 }
             }
@@ -419,15 +419,15 @@ final class DiaryStore {
         saving = true
         Task.detached {
             let result = Result {
-                // Ignore read errors: replacing an unreadable item (common after an update) must always work.
-                let previousKey = keyToSave.isEmpty ? nil : (try? OpenRouterKeychain.load()) ?? nil
-                if !keyToSave.isEmpty { try OpenRouterKeychain.save(keyToSave) }
+                // Preserve the previous key if saving settings fails; do not treat read errors as a missing key.
+                let previousKey = keyToSave.isEmpty ? nil : try OpenRouterKeyStore.snapshot()
+                if !keyToSave.isEmpty { try OpenRouterKeyStore.save(keyToSave) }
                 do {
                     try LaunchAgentManager.save(configuration: config, scheduled: scheduled, customInstructions: customInstructions)
                 } catch {
                     if !keyToSave.isEmpty {
                         do {
-                            if let previousKey { try OpenRouterKeychain.save(previousKey) } else { try OpenRouterKeychain.delete() }
+                            if let previousKey { try OpenRouterKeyStore.restore(previousKey) } else { try OpenRouterKeyStore.delete() }
                         } catch {
                             throw SettingsError.message("Settings could not be saved, and the previous API key could not be restored. Save the correct key again.")
                         }
@@ -444,9 +444,10 @@ final class DiaryStore {
                     self.apiKeyInput = ""
                     self.savedSnapshot = snapshot
                     self.settingsNotice = nil
-                    self.refreshKeychainStatus()
+                    self.refreshKeyStatus()
                     onSuccess(snapshot)
                 case .failure(let error):
+                    self.refreshKeyStatus()
                     self.settingsNotice = StatusNotice(kind: .error, title: "Needs attention", detail: error.localizedDescription)
                 }
             }
@@ -504,6 +505,7 @@ final class DiaryStore {
     }
 
     func openLogsFolder() {
+        try? FileManager.default.createDirectory(at: DiaryEnvironment.diaryHome, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try? FileManager.default.createDirectory(at: DiaryEnvironment.logsURL, withIntermediateDirectories: true)
         NSWorkspace.shared.open(DiaryEnvironment.logsURL)
     }

@@ -7,7 +7,7 @@ Use English for repository files, code, and instructions. The language of diary 
 Bitácora is a native Swift macOS app (`app/`):
 
 - `app/Engine/`: AgentsView sync (`ArchiveSync.swift`), SQLite archive reading (`ArchiveReader.swift`), OpenRouter API client (`OpenRouterClient.swift`), and diary generation/publishing (`DiaryEngine.swift`).
-- `app/Models/`: macOS Keychain credential storage (`OpenRouterKeychain.swift`), environment/scheduled runner (`DiaryEnvironment.swift`), `launchd` schedule management (`LaunchAgentManager.swift`), and app state (`DiaryStore.swift`).
+- `app/Models/`: private file credential storage (`OpenRouterKeyStore.swift`), environment/scheduled runner (`DiaryEnvironment.swift`), `launchd` schedule management (`LaunchAgentManager.swift`), and app state (`DiaryStore.swift`).
 - `app/Views/`: SwiftUI views for reading entries, inspecting days, and configuring OpenRouter, instructions, storage, and scheduling.
 
 ## Engineering
@@ -24,4 +24,4 @@ Compile the Swift app to a temporary directory without touching `/Applications/B
 ./app/build.sh
 ```
 
-Build the full DMG (including AgentsView) with `./app/package.sh`. Diary generation uses OpenRouter via the macOS Keychain and AgentsView (`~/.agentsview` or `~/Library/Application Support/Diary/agentsview`).
+Build the full DMG (including AgentsView) with `./app/package.sh`. Diary generation uses OpenRouter via `~/.bitacora/key` and AgentsView (`~/.agentsview` or `~/.bitacora/agentsview`).

@@ -56,18 +56,24 @@ struct ConfigurationView: View {
                 .textContentType(.password)
                 .frame(width: 260)
             } label: {
-                VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
                     Text("OpenRouter API key")
-                    if store.hasSavedAPIKey && store.keychainError == nil {
-                        Label("Saved in Keychain", systemImage: "checkmark.seal.fill")
+                    if store.hasSavedAPIKey && store.keyStorageError == nil {
+                        Label("Saved", systemImage: "checkmark.circle.fill")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.green)
                     }
                 }
             }
 
-            if let keychainError = store.keychainError {
-                Label(keychainError, systemImage: "exclamationmark.triangle")
+            if !store.hasSavedAPIKey && store.keyStorageError == nil {
+                Text("After upgrading from Keychain, enter your OpenRouter key again. The previous Keychain item is not changed.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if let keyStorageError = store.keyStorageError {
+                Label(keyStorageError, systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
@@ -88,15 +94,7 @@ struct ConfigurationView: View {
                     .help("Load available text models from OpenRouter")
                 }
             } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Model")
-                    if let selected = store.availableModels.first(where: { $0.id == store.model }),
-                       let context = selected.resolvedContextLength {
-                        Text("Context: \(context.formatted()) tokens")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                Text("Model")
             }
 
             if let error = store.modelLoadError {

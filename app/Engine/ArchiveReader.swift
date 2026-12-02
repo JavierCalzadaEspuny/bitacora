@@ -167,7 +167,7 @@ enum ArchiveReader {
             sqlite3_bind_text(statement, Int32(index + 1), value, -1, transient)
         }
         // Older versions generated diaries through agent CLIs working in this folder; keep those sessions out of past days.
-        let runs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Diary/runs").standardizedFileURL
+        let runs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".bitacora/runs").standardizedFileURL
         let excluded = Set([runs.path, runs.resolvingSymlinksInPath().path])
         func column(_ index: Int32) -> String? {
             guard let raw = sqlite3_column_text(statement, index) else { return nil }

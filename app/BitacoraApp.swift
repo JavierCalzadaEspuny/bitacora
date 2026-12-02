@@ -2,7 +2,7 @@ import Darwin
 import SwiftUI
 
 @main
-struct DiaryApp: App {
+struct BitacoraApp: App {
     static func main() {
         if CommandLine.arguments.dropFirst().first == "--run-scheduled" {
             exit(DiaryEnvironment.runScheduled())
@@ -94,7 +94,7 @@ private struct SettingsView: View {
             draftAppearance = appearance
         }
         .onDisappear {
-            store.refreshKeychainStatus()
+            store.refreshKeyStatus()
         }
     }
 }
