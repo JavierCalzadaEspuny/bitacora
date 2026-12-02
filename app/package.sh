@@ -5,11 +5,6 @@ if [ "$(uname -m)" != "arm64" ]; then
     echo "Build Bitácora on Apple silicon in a native arm64 shell." >&2
     exit 2
 fi
-python="${PYTHON:-python3}"
-if ! "$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
-    echo "Python 3.11 or later is required; set PYTHON to a compatible interpreter." >&2
-    exit 1
-fi
 build_number="${DIARY_BUILD_NUMBER:-1}"
 build_dir="${DIARY_BUILD_DIR:-$project_dir/build}"
 agentsview_tmp="$(mktemp -d -t diary-agentsview)"
@@ -18,19 +13,6 @@ if [ -n "${DIARY_AGENTSVIEW_SOURCE:-}" ]; then
     agentsview_binary="$DIARY_AGENTSVIEW_SOURCE"
 else
     command -v go >/dev/null 2>&1 || { echo "Go 1.27.4 or later is required to build AgentsView." >&2; exit 1; }
-    go_version="$(go env GOVERSION)"
-    if ! "$python" - "$go_version" <<'PY'
-import re
-import sys
-
-match = re.search(r"go(\d+)\.(\d+)(?:\.(\d+))?", sys.argv[1])
-version = tuple(map(int, match.groups(default="0"))) if match else (0, 0, 0)
-raise SystemExit(version < (1, 27, 4))
-PY
-    then
-        echo "Go 1.27.4 or later is required; found $go_version." >&2
-        exit 1
-    fi
     source_dir="$agentsview_tmp/source"
     git clone --quiet --depth 1 --branch v0.48.0 https://github.com/kenn-io/agentsview.git "$source_dir"
     commit="$(git -C "$source_dir" rev-parse HEAD)"
@@ -44,24 +26,8 @@ PY
     )
 fi
 test -x "$agentsview_binary"
-if ! "$python" -m PyInstaller --version >/dev/null 2>&1; then
-    echo "PyInstaller is required. Install it with: python3 -m pip install 'pyinstaller>=6,<7'." >&2
-    exit 1
-fi
-engine_dir="$build_dir/engine-dist"
-rm -rf "$engine_dir" "$build_dir/engine-work"
-"$python" -m PyInstaller \
-    --noconfirm --clean --onedir \
-    --name diary-engine \
-    --target-architecture arm64 \
-    --distpath "$engine_dir" \
-    --workpath "$build_dir/engine-work" \
-    --specpath "$build_dir/engine-spec" \
-    --add-data "$project_dir/INSTRUCTIONS.md:." \
-    "$project_dir/tools/run_diary.py"
 APPLE_DEVELOPER_IDENTITY="${APPLE_DEVELOPER_IDENTITY:-}" \
 DIARY_BUILD_DIR="$build_dir" \
-DIARY_ENGINE_SOURCE="$engine_dir/diary-engine" \
 DIARY_AGENTSVIEW_SOURCE="$agentsview_binary" \
 DIARY_BUILD_NUMBER="$build_number" \
     "$project_dir/app/build.sh"

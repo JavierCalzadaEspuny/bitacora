@@ -4,7 +4,9 @@ struct ConfigurationView: View {
     @Bindable var store: DiaryStore
     @Binding var appearance: AppAppearance
     let savedAppearance: AppAppearance
+    let lastRun: LastRunRecord?
     let isBusy: Bool
+    let onRefreshLastRun: () -> Void
     let onSaved: (DiaryStore.Snapshot) -> Void
     let onSaving: (Bool) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -34,128 +36,78 @@ struct ConfigurationView: View {
             InstructionsEditorView(instructions: $store.instructions)
         }
         .task {
-            store.refreshLastRun()
-            if !store.providersLoaded {
-                await store.refreshProviders()
+            onRefreshLastRun()
+            if !store.modelsLoaded {
+                await store.refreshModels()
             }
         }
     }
 
     private var writingSection: some View {
         Section {
-            HStack {
-                Picker("Agent", selection: Binding(
-                    get: { store.provider },
-                    set: { provider in
-                        guard provider != store.provider else { return }
-                        store.provider = provider
-                        if !store.availableEfforts.contains(store.effort) {
-                            store.effort = ""
-                        }
-                        store.model = ""
-                    }
-                )) {
-                    Text("Select…").tag("")
-                    ForEach(store.providers) { option in
-                        Text(option.available ? option.title : "\(option.title) (Not installed)")
-                            .tag(option.id)
+            LabeledContent {
+                SecureField(
+                    "OpenRouter API key",
+                    text: $store.apiKeyInput,
+                    prompt: Text(store.hasSavedAPIKey ? "Enter a new key to replace it" : "sk-or-v1-…")
+                )
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .textContentType(.password)
+                .frame(width: 260)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("OpenRouter API key")
+                    if store.hasSavedAPIKey && store.keychainError == nil {
+                        Label("Saved in Keychain", systemImage: "checkmark.seal.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                Button("Refresh Agents", systemImage: "arrow.clockwise") {
-                    Task { await store.refreshProviders() }
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .disabled(store.loadingProviders)
-                .help("Re-detect installed agent CLIs and available models")
             }
 
-            if let detectionError = store.providerDetectionError {
-                HStack(spacing: 8) {
-                    Label(detectionError, systemImage: "exclamationmark.triangle")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .lineLimit(2)
-                    Spacer()
-                    Button("Retry") {
-                        Task { await store.refreshProviders() }
-                    }
-                    .buttonStyle(.link)
+            if let keychainError = store.keychainError {
+                Label(keychainError, systemImage: "exclamationmark.triangle")
                     .font(.caption)
-                }
+                    .foregroundStyle(.orange)
             }
 
-            if let selected = store.selectedProvider {
-                HStack(spacing: 12) {
-                    Label(
-                        selected.available ? "Agent installed" : "Agent not installed",
-                        systemImage: selected.available ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
-                    )
-                    .foregroundStyle(selected.available ? .green : .orange)
-
-                    Label(
-                        selected.verified ? "Verified for schedule" : "Not verified for schedule",
-                        systemImage: selected.verified ? "checkmark.shield.fill" : "shield"
-                    )
-                    .foregroundStyle(selected.verified ? Color.green : Color.secondary)
-
-                    Spacer()
-
-                    if !selected.verified {
-                        Button("Learn More") {
-                            store.openVerificationGuide()
-                        }
-                        .buttonStyle(.link)
-                        .help("Open the schedule verification guide")
+            LabeledContent {
+                HStack(spacing: 8) {
+                    ModelPicker(selection: $store.model, models: store.availableModels)
+                    if store.loadingModels {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                    Button("Refresh Models", systemImage: "arrow.clockwise") {
+                        Task { await store.refreshModels() }
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .disabled(store.loadingModels)
+                    .help("Load available text models from OpenRouter")
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Model")
+                    if let selected = store.availableModels.first(where: { $0.id == store.model }),
+                       let context = selected.resolvedContextLength {
+                        Text("Context: \(context.formatted()) tokens")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                .font(.caption)
-
-                if let caveat = selected.caveat {
-                    Label(caveat, systemImage: "exclamationmark.circle")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
             }
 
-            Picker("Model", selection: $store.model) {
-                Text("Default").tag("")
-                if !store.model.isEmpty && !store.availableModels.contains(store.model) {
-                    Text(store.model).tag(store.model)
-                }
-                ForEach(store.availableModels, id: \.self) { model in
-                    Text(model).tag(model)
-                }
-            }
-            .disabled(store.selectedProvider == nil)
-
-            if store.loadingProviders {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Detecting agents and models…")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } else if let selected = store.selectedProvider, selected.models.isEmpty {
-                Text("Model list unavailable. The provider's default model will be used.")
+            if let error = store.modelLoadError {
+                Label(error, systemImage: "exclamationmark.triangle")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.orange)
             }
-
-            Picker("Reasoning effort", selection: $store.effort) {
-                Text("Default").tag("")
-                ForEach(store.availableEfforts, id: \.self) { level in
-                    Text(level == "xhigh" ? "Extra high" : level.capitalized).tag(level)
-                }
-            }
-            .disabled(store.selectedProvider == nil)
         } header: {
             Text("Writing")
         } footer: {
-            if !store.agentsViewAvailable {
-                Label("AgentsView was not detected. Install AgentsView to connect your conversation archive.", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange)
-            }
+            Text("Selected conversations are sent to OpenRouter and the chosen model provider (including BYOK keys such as DeepSeek configured in OpenRouter).")
         }
     }
 
@@ -226,7 +178,7 @@ struct ConfigurationView: View {
 
     private var lastRunSection: some View {
         Section("Activity") {
-            if let record = store.lastRun {
+            if let record = lastRun {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Image(systemName: record.systemImage)
@@ -251,7 +203,7 @@ struct ConfigurationView: View {
 
             HStack {
                 Button("Refresh Status", systemImage: "arrow.clockwise") {
-                    store.refreshLastRun()
+                    onRefreshLastRun()
                 }
                 Spacer()
                 Button("Open Logs", systemImage: "doc.text.magnifyingglass") {
@@ -278,6 +230,7 @@ struct ConfigurationView: View {
                 Spacer()
 
                 Button("Reset") {
+                    appearance = .system
                     store.resetFields()
                 }
                 .disabled(isBusy || store.saving)

@@ -6,22 +6,18 @@ import Observation
 @MainActor
 final class DiaryStore {
     struct Snapshot: Equatable {
-        var provider: String
-        var model: String
-        var effort: String
-        var hour: Int
-        var minute: Int
-        var timezone: String
-        var output: String
-        var archive: String
-        var instructions: String
-        var useDefaultInstructions: Bool
-        var scheduled: Bool
+        var model = ""
+        var hour = 0
+        var minute = 0
+        var timezone = TimeZone.current.identifier
+        var output = DiaryEnvironment.defaultOutputPath
+        var archive = DiaryEnvironment.defaultArchivePath
+        var instructions = ""
+        var useDefaultInstructions = true
+        var scheduled = false
     }
 
-    var provider = ""
     var model = ""
-    var effort = ""
     var hour = 0
     var minute = 0
     var timezone = TimeZone.current.identifier
@@ -31,11 +27,13 @@ final class DiaryStore {
     var useDefaultInstructions = true
     var scheduled = false
 
-    private(set) var providers: [ProviderInfo] = ProviderInfo.fallback
-    private(set) var agentsViewAvailable = true
-    private(set) var loadingProviders = false
-    private(set) var providersLoaded = false
-    private(set) var providerDetectionError: String?
+    var apiKeyInput = ""
+    private(set) var hasSavedAPIKey = false
+    private(set) var keychainError: String?
+    private(set) var availableModels: [OpenRouterModel] = []
+    private(set) var loadingModels = false
+    private(set) var modelsLoaded = false
+    private(set) var modelLoadError: String?
     private(set) var entries: [DiaryEntry] = []
     private(set) var entriesLoaded = false
     private(set) var entriesError: String?
@@ -48,25 +46,20 @@ final class DiaryStore {
     var notice: StatusNotice?
     var settingsNotice: StatusNotice?
 
-    private var savedSnapshot = Snapshot(
-        provider: "", model: "", effort: "", hour: 0, minute: 0,
-        timezone: "", output: "", archive: "", instructions: "",
-        useDefaultInstructions: true, scheduled: false
-    )
+    private var savedSnapshot = Snapshot()
     private var entriesTask: Task<([DiaryEntry], String?)?, Never>?
-    private var providersTask: Task<Void, Never>?
+    private var modelsTask: Task<Void, Never>?
 
-    init() {
+    /// `loadSaved: false` creates a cheap, empty draft (used by Settings) that is filled with `applySaved`.
+    init(loadSaved: Bool = true) {
+        guard loadSaved else { return }
         let userInstructions = try? String(contentsOf: DiaryEnvironment.userInstructionsURL, encoding: .utf8)
         instructions = userInstructions ?? DiaryEnvironment.defaultInstructionsText()
         useDefaultInstructions = userInstructions == nil
         scheduled = LaunchAgentManager.isScheduled()
 
-        if let data = try? Data(contentsOf: DiaryEnvironment.configURL),
-           let config = try? JSONDecoder().decode(DiaryConfiguration.self, from: data) {
-            provider = config.provider
-            model = config.model
-            effort = config.effort
+        if let config = try? DiaryEnvironment.loadSavedConfiguration() {
+            model = config.isOpenRouter ? config.model.trimmingCharacters(in: .whitespacesAndNewlines) : ""
             output = config.output
             archive = config.archive
             timezone = config.timezone
@@ -76,34 +69,16 @@ final class DiaryStore {
                 minute = Int(parts[1]) ?? 0
             }
             useDefaultInstructions = config.instructionsFile.isEmpty
-            if !config.instructionsFile.isEmpty {
-                let customURL = URL(fileURLWithPath: (config.instructionsFile as NSString).expandingTildeInPath)
-                if let customText = try? String(contentsOf: customURL, encoding: .utf8) {
-                    instructions = customText
-                }
+            if !config.instructionsFile.isEmpty,
+               let custom = try? String(contentsOfFile: (config.instructionsFile as NSString).expandingTildeInPath, encoding: .utf8) {
+                instructions = custom
             }
-        } else if let data = try? Data(contentsOf: DiaryEnvironment.agentURL),
-                  let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-                  let args = plist["ProgramArguments"] as? [String] {
-            func argValue(_ flag: String) -> String? {
-                guard let idx = args.firstIndex(of: flag), args.indices.contains(idx + 1) else { return nil }
-                return args[idx + 1]
-            }
-            provider = argValue("--provider") ?? ""
-            model = argValue("--model") ?? ""
-            effort = argValue("--effort") ?? ""
-            output = argValue("--output-dir") ?? output
-            let env = plist["EnvironmentVariables"] as? [String: String]
-            archive = argValue("--agentsview-dir") ?? env?["AGENTSVIEW_DATA_DIR"] ?? archive
-            timezone = argValue("--timezone") ?? "Europe/Madrid"
-            let interval = plist["StartCalendarInterval"] as? [String: Int]
-            hour = interval?["Hour"] ?? 0
-            minute = interval?["Minute"] ?? 0
         }
 
         savedSnapshot = currentSnapshot
+        refreshKeychainStatus()
 
-        if DiaryEnvironment.isTranslocatedOrDiskImage {
+        if DiaryEnvironment.isRunningFromTemporaryLocation {
             notice = StatusNotice(
                 kind: .info,
                 title: "Move Bitácora to Applications",
@@ -112,30 +87,31 @@ final class DiaryStore {
         }
     }
 
+    // MARK: - Settings state
+
     var currentSnapshot: Snapshot {
         Snapshot(
-            provider: provider,
-            model: model,
-            effort: effort,
-            hour: hour,
-            minute: minute,
-            timezone: timezone,
-            output: output,
-            archive: archive,
-            instructions: instructions,
-            useDefaultInstructions: useDefaultInstructions,
-            scheduled: scheduled
+            model: model, hour: hour, minute: minute, timezone: timezone,
+            output: output, archive: archive, instructions: instructions,
+            useDefaultInstructions: useDefaultInstructions, scheduled: scheduled
         )
     }
 
     var hasUnsavedChanges: Bool {
-        currentSnapshot != savedSnapshot
+        currentSnapshot != savedSnapshot || !apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    func applySaved(_ snapshot: Snapshot) {
-        provider = snapshot.provider
+    var isConfigured: Bool {
+        !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && hasSavedAPIKey && keychainError == nil
+    }
+
+    /// Short, calm label for the window subtitle (e.g. "deepseek-v4.1-flash").
+    var modelShortName: String {
+        model.split(separator: "/").last.map(String.init) ?? model
+    }
+
+    func applySaved(_ snapshot: Snapshot, models: [OpenRouterModel] = []) {
         model = snapshot.model
-        effort = snapshot.effort
         hour = snapshot.hour
         minute = snapshot.minute
         timezone = snapshot.timezone
@@ -145,18 +121,11 @@ final class DiaryStore {
         useDefaultInstructions = snapshot.useDefaultInstructions
         scheduled = snapshot.scheduled
         savedSnapshot = snapshot
-    }
-
-    var selectedProvider: ProviderInfo? {
-        providers.first { $0.id == provider }
-    }
-
-    var availableModels: [String] {
-        selectedProvider?.models ?? []
-    }
-
-    var availableEfforts: [String] {
-        selectedProvider?.efforts ?? ["low", "medium", "high", "xhigh", "max"]
+        if !models.isEmpty {
+            availableModels = models
+            modelsLoaded = true
+        }
+        refreshKeychainStatus()
     }
 
     var dayStartDate: Date {
@@ -185,14 +154,8 @@ final class DiaryStore {
     }
 
     func latestClosedDay(now: Date = Date()) -> Date {
-        let cal = diaryCalendar
-        let today = cal.startOfDay(for: now)
-        var boundaryComponents = cal.dateComponents([.year, .month, .day], from: now)
-        boundaryComponents.hour = hour
-        boundaryComponents.minute = minute
-        let boundary = cal.date(from: boundaryComponents) ?? today
-        let offset = now < boundary ? -2 : -1
-        return cal.date(byAdding: .day, value: offset, to: today) ?? today
+        (try? ArchiveReader.latestClosedDayDate(now: now, dayStart: formattedDayStart, timezone: timezone))
+            ?? diaryCalendar.startOfDay(for: now)
     }
 
     func dateKey(for date: Date) -> String {
@@ -200,64 +163,47 @@ final class DiaryStore {
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
-    func entryURL(for dateKey: String) -> URL {
-        URL(fileURLWithPath: (output as NSString).expandingTildeInPath, isDirectory: true)
-            .appendingPathComponent("\(dateKey).md")
-    }
-
     func entryExists(for dateKey: String) -> Bool {
         entries.contains { $0.id == dateKey }
     }
 
-    func providerTitle(for id: String) -> String {
-        providers.first { $0.id == id }?.title ?? SourceDisplayNames.title(for: id)
+    func refreshKeychainStatus() {
+        do {
+            hasSavedAPIKey = try OpenRouterKeychain.load() != nil
+            keychainError = nil
+        } catch {
+            hasSavedAPIKey = false
+            keychainError = error.localizedDescription
+        }
     }
 
-    func refreshProviders() async {
-        if let existing = providersTask {
+    func refreshModels() async {
+        if let existing = modelsTask {
             await existing.value
             return
         }
         let task = Task { [weak self] in
             guard let self else { return }
-            guard let command = DiaryEnvironment.engineCommand() else {
-                self.agentsViewAvailable = false
-                self.providerDetectionError = "Bitácora's bundled engine or Python 3 was not found."
-                self.providersLoaded = true
-                return
-            }
-            self.loadingProviders = true
-            self.providerDetectionError = nil
-            defer { self.loadingProviders = false }
-            let args = command.prefix + ["--providers"]
-            let result = await Task.detached {
-                DiaryEnvironment.execute(command.binary, args)
-            }.value
-            guard result.code == 0 else {
-                self.providerDetectionError = result.output.isEmpty
-                    ? "Could not detect installed agents (exit code \(result.code))."
-                    : result.output
-                self.providersLoaded = true
-                return
-            }
-            guard let decoded = try? JSONDecoder().decode(
-                ProviderCapabilities.self,
-                from: Data(result.stdout.utf8)
-            ) else {
-                self.providerDetectionError = "Could not read agent capabilities from the Bitácora engine."
-                self.providersLoaded = true
-                return
-            }
-            self.agentsViewAvailable = decoded.agentsviewAvailable
-            self.providers = decoded.providers
-            self.providersLoaded = true
-            if !self.effort.isEmpty && !self.availableEfforts.contains(self.effort) {
-                self.effort = ""
+            self.loadingModels = true
+            self.modelLoadError = nil
+            defer { self.loadingModels = false }
+            // The catalog is public; a key is only sent when one is available.
+            let typed = self.apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = typed.isEmpty ? (try? OpenRouterKeychain.load()) ?? nil : typed
+            do {
+                self.availableModels = try await OpenRouterClient.fetchModels(key: key)
+                if self.availableModels.isEmpty {
+                    self.modelLoadError = "No text models were returned. Try again or type a model ID."
+                } else {
+                    self.modelsLoaded = true
+                }
+            } catch {
+                self.modelLoadError = "Could not load models. \(error.localizedDescription)"
             }
         }
-        providersTask = task
+        modelsTask = task
         await task.value
-        providersTask = nil
+        modelsTask = nil
     }
 
     func refreshLastRun() {
@@ -269,36 +215,91 @@ final class DiaryStore {
         lastRun = record
     }
 
+    // MARK: - Generation
+
+    func generate(date: String? = nil, replace: Bool = false) {
+        guard !working, !settingsSaving else { return }
+        do {
+            try validate(forSchedule: false, forGeneration: true)
+            let config = DiaryEngine.Configuration(
+                archive: URL(fileURLWithPath: (archive as NSString).expandingTildeInPath),
+                output: URL(fileURLWithPath: (output as NSString).expandingTildeInPath),
+                dayStart: formattedDayStart,
+                timezone: timezone,
+                model: model,
+                instructions: useDefaultInstructions ? DiaryEnvironment.defaultInstructionsText() : instructions,
+                dataHome: DiaryEnvironment.diaryHome
+            )
+            startEngine(config: config, options: .init(date: date, replace: replace),
+                        message: date.map { "Generating entry for \($0)…" } ?? "Generating latest entry…")
+        } catch {
+            notice = StatusNotice(kind: .error, title: "Needs attention", detail: error.localizedDescription)
+        }
+    }
+
     func retryScheduled(date: String) {
-        guard !working, !settingsSaving, date <= dateKey(for: latestClosedDay()),
-              let command = DiaryEnvironment.engineCommand() else { return }
+        guard !working, !settingsSaving, date <= dateKey(for: latestClosedDay()) else { return }
+        guard let saved = try? DiaryEnvironment.loadSavedConfiguration() else {
+            notice = StatusNotice(kind: .error, title: "Needs attention", detail: "Save your settings before retrying.")
+            return
+        }
+        startEngine(config: DiaryEngine.Configuration(saved: saved), options: .init(date: date, scheduled: true),
+                    message: "Retrying entry for \(date)…")
+    }
+
+    private func startEngine(config: DiaryEngine.Configuration, options: DiaryEngine.Options, message: String) {
         working = true
-        workingMessage = "Retrying entry for \(date)…"
+        workingMessage = message
         notice = nil
-        let args = command.prefix + ["--config", DiaryEnvironment.configURL.path, "--scheduled", "--date", date]
         Task.detached {
-            let result = DiaryEnvironment.execute(command.binary, args)
+            let result = await DiaryEngine.run(config: config, options: options, generate: DiaryEnvironment.generate)
             await MainActor.run {
                 self.working = false
                 self.workingMessage = ""
                 self.refreshLastRun()
                 self.refreshEntries()
-                let detail = result.output.isEmpty ? "The process exited with code \(result.code)." : result.output
-                if result.code == 0 {
-                    let state = self.lastRun?.state
-                    let title = state == "existing" ? "Entry already exists" : state == "empty" ? "No conversations" : "Entry ready"
-                    self.notice = StatusNotice(kind: state == "finished" ? .success : .info, title: title, detail: detail)
-                } else {
-                    self.notice = StatusNotice(kind: .error, title: "Generation failed", detail: detail)
+                self.refreshKeychainStatus()
+                let (kind, title): (StatusNotice.Kind, String) = switch result.state {
+                case _ where result.code != 0: (.error, "Generation failed")
+                case "empty": (.info, "No conversations")
+                case "existing": (.info, "Entry already exists")
+                case "waiting": (.info, "Waiting for the day to close")
+                default: (.success, "Entry ready")
                 }
+                self.notice = StatusNotice(kind: kind, title: title, detail: result.detail)
             }
         }
     }
 
+    func previewDay(dateKey: String) async -> Result<DiaryDayPreview, Error> {
+        let archive = URL(fileURLWithPath: (archive as NSString).expandingTildeInPath)
+        let dayStart = formattedDayStart
+        let timezone = timezone
+        return await Task.detached {
+            do {
+                let day = try ArchiveReader.export(archive: archive, day: dateKey, dayStart: dayStart, timezone: timezone)
+                var counts: [String: (conversations: Int, messages: Int)] = [:]
+                var sessions: [DiaryDayPreview.Session] = []
+                for thread in day.conversations {
+                    let previous = counts[thread.source] ?? (0, 0)
+                    counts[thread.source] = (previous.conversations + 1, previous.messages + thread.messages.count)
+                    let first = thread.messages.first(where: { $0.role == "user" }) ?? thread.messages.first
+                    let snippet = (first?.text ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                    sessions.append(.init(id: thread.id, source: thread.source,
+                        snippet: String(snippet.prefix(120)) + (snippet.count > 120 ? "…" : ""),
+                        messages: thread.messages.count, partial: thread.coverage == "partial"))
+                }
+                let sources = counts.mapValues { DiaryDayPreview.Source(conversations: $0.conversations, messages: $0.messages) }
+                return .success(DiaryDayPreview(sources: sources, sessions: sessions,
+                    messages: sessions.reduce(0) { $0 + $1.messages }, partial: sessions.filter(\.partial).count))
+            } catch { return .failure(error) }
+        }.value
+    }
+
+    // MARK: - Entries
+
     func refreshEntries() {
-        Task {
-            await loadEntries()
-        }
+        Task { await loadEntries() }
     }
 
     func loadEntries() async {
@@ -314,10 +315,9 @@ final class DiaryStore {
         loadingEntries = true
         let folderURL = URL(fileURLWithPath: expanded, isDirectory: true)
         let task = Task.detached(priority: .userInitiated) { () -> ([DiaryEntry], String?)? in
-            let fm = FileManager.default
             let urls: [URL]
             do {
-                urls = try fm.contentsOfDirectory(
+                urls = try FileManager.default.contentsOfDirectory(
                     at: folderURL,
                     includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
                     options: [.skipsHiddenFiles]
@@ -339,23 +339,17 @@ final class DiaryStore {
             let parsed: [DiaryEntry] = urls.compactMap { url in
                 guard url.pathExtension.lowercased() == "md" else { return nil }
                 let stem = url.deletingPathExtension().lastPathComponent
-                guard let parsedDate = formatter.date(from: stem),
-                      formatter.string(from: parsedDate) == stem else { return nil }
+                guard let parsedDate = formatter.date(from: stem), formatter.string(from: parsedDate) == stem else { return nil }
                 let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-                return DiaryEntry(
-                    id: stem,
-                    url: url,
-                    date: parsedDate,
-                    sizeBytes: values?.fileSize ?? 0,
-                    modifiedAt: values?.contentModificationDate
-                )
+                return DiaryEntry(id: stem, url: url, date: parsedDate,
+                                  sizeBytes: values?.fileSize ?? 0, modifiedAt: values?.contentModificationDate)
             }
             .sorted { $0.id > $1.id }
 
             return Task.isCancelled ? nil : (parsed, nil)
         }
         entriesTask = task
-        if let (parsed, error) = await task.value {
+        if let (parsed, error) = await task.value, entriesTask == task {
             entries = parsed
             entriesError = error
             entriesLoaded = true
@@ -363,25 +357,20 @@ final class DiaryStore {
         }
     }
 
+    // MARK: - Saving
+
     func validate(forSchedule: Bool, forGeneration: Bool = false) throws {
-        if forSchedule && DiaryEnvironment.isTranslocatedOrDiskImage {
+        if forSchedule && DiaryEnvironment.isRunningFromTemporaryLocation {
             throw SettingsError.message("Move Bitácora to Applications and reopen it before enabling the daily schedule.")
         }
         if forSchedule || forGeneration {
-            guard let selected = selectedProvider else {
-                throw SettingsError.message("Choose an agent before generating or scheduling a diary.")
+            guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw SettingsError.message("Choose an OpenRouter model before generating or scheduling a diary.")
             }
-            guard DiaryEnvironment.engineCommand() != nil else {
-                throw SettingsError.message("Bitácora's bundled engine or Python 3 was not found.")
-            }
-            guard agentsViewAvailable else {
-                throw SettingsError.message("Install AgentsView and add it to your PATH before using Bitácora.")
-            }
-            guard selected.available else {
-                throw SettingsError.message("\(selected.title) CLI was not found in your PATH.")
-            }
-            if forSchedule && !selected.verified {
-                throw SettingsError.message("Verify \(selected.title)'s session exclusion before scheduling it. See the verification guide.")
+            if apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                guard try OpenRouterKeychain.load() != nil else {
+                    throw SettingsError.message("Add an OpenRouter API key before generating or scheduling a diary.")
+                }
             }
         }
         guard TimeZone(identifier: timezone) != nil else {
@@ -393,29 +382,16 @@ final class DiaryStore {
         guard !archive.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw SettingsError.message("Choose an AgentsView archive folder.")
         }
-        if !useDefaultInstructions {
-            guard !instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                throw SettingsError.message("Bitácora instructions cannot be empty.")
-            }
+        if !useDefaultInstructions && instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw SettingsError.message("Bitácora instructions cannot be empty.")
         }
     }
 
     func save(onSuccess: @escaping @MainActor (Snapshot) -> Void, onFinish: @escaping @MainActor () -> Void) {
-        guard !saving else { return }
-        if scheduled && !providersLoaded {
-            saving = true
-            Task {
-                await refreshProviders()
-                saving = false
-                performSave(onSuccess: onSuccess, onFinish: onFinish)
-            }
+        guard !saving else {
+            onFinish()
             return
         }
-        performSave(onSuccess: onSuccess, onFinish: onFinish)
-    }
-
-    private func performSave(onSuccess: @escaping @MainActor (Snapshot) -> Void, onFinish: @escaping @MainActor () -> Void) {
-        guard !saving else { return }
         do {
             try validate(forSchedule: scheduled)
         } catch {
@@ -424,36 +400,51 @@ final class DiaryStore {
             return
         }
 
-        let snapshot = currentSnapshot
-        let config = makeConfiguration(
-            instructionsPath: useDefaultInstructions ? "" : DiaryEnvironment.userInstructionsURL.path
+        let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        var snapshot = currentSnapshot
+        snapshot.model = trimmedModel
+        let config = DiaryConfiguration(
+            provider: "openrouter",
+            model: trimmedModel,
+            dayStart: formattedDayStart,
+            timezone: timezone,
+            output: output,
+            archive: archive,
+            instructionsFile: useDefaultInstructions ? "" : DiaryEnvironment.userInstructionsURL.path
         )
         let customInstructions = useDefaultInstructions ? nil : instructions
-        let hour = hour
-        let minute = minute
         let scheduled = scheduled
-        let engineCommand = DiaryEnvironment.engineCommand()
+        let keyToSave = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
 
         saving = true
         Task.detached {
             let result = Result {
-                try LaunchAgentManager.save(
-                    configuration: config,
-                    hour: hour,
-                    minute: minute,
-                    scheduled: scheduled,
-                    customInstructions: customInstructions,
-                    engineCommand: engineCommand
-                )
+                // Ignore read errors: replacing an unreadable item (common after an update) must always work.
+                let previousKey = keyToSave.isEmpty ? nil : (try? OpenRouterKeychain.load()) ?? nil
+                if !keyToSave.isEmpty { try OpenRouterKeychain.save(keyToSave) }
+                do {
+                    try LaunchAgentManager.save(configuration: config, scheduled: scheduled, customInstructions: customInstructions)
+                } catch {
+                    if !keyToSave.isEmpty {
+                        do {
+                            if let previousKey { try OpenRouterKeychain.save(previousKey) } else { try OpenRouterKeychain.delete() }
+                        } catch {
+                            throw SettingsError.message("Settings could not be saved, and the previous API key could not be restored. Save the correct key again.")
+                        }
+                    }
+                    throw error
+                }
             }
             await MainActor.run {
                 self.saving = false
                 onFinish()
                 switch result {
                 case .success:
+                    self.model = trimmedModel
+                    self.apiKeyInput = ""
                     self.savedSnapshot = snapshot
                     self.settingsNotice = nil
-                    self.refreshEntries()
+                    self.refreshKeychainStatus()
                     onSuccess(snapshot)
                 case .failure(let error):
                     self.settingsNotice = StatusNotice(kind: .error, title: "Needs attention", detail: error.localizedDescription)
@@ -463,17 +454,17 @@ final class DiaryStore {
     }
 
     func resetFields() {
-        provider = ""
-        model = ""
-        effort = ""
-        hour = 0
-        minute = 0
-        timezone = TimeZone.current.identifier
-        output = DiaryEnvironment.defaultOutputPath
-        archive = DiaryEnvironment.defaultArchivePath
-        instructions = DiaryEnvironment.defaultInstructionsText()
-        useDefaultInstructions = true
-        scheduled = false
+        let defaults = Snapshot(instructions: DiaryEnvironment.defaultInstructionsText())
+        model = defaults.model
+        hour = defaults.hour
+        minute = defaults.minute
+        timezone = defaults.timezone
+        output = defaults.output
+        archive = defaults.archive
+        instructions = defaults.instructions
+        useDefaultInstructions = defaults.useDefaultInstructions
+        scheduled = defaults.scheduled
+        apiKeyInput = ""
         settingsNotice = StatusNotice(
             kind: .info,
             title: "Defaults restored",
@@ -481,121 +472,7 @@ final class DiaryStore {
         )
     }
 
-    func generate(date: String? = nil, replace: Bool = false) {
-        guard !working, !settingsSaving else { return }
-        if !providersLoaded {
-            working = true
-            workingMessage = "Checking installed agents…"
-            Task {
-                await refreshProviders()
-                working = false
-                workingMessage = ""
-                performGenerate(date: date, replace: replace)
-            }
-            return
-        }
-        performGenerate(date: date, replace: replace)
-    }
-
-    private func performGenerate(date: String? = nil, replace: Bool = false) {
-        guard !working, !settingsSaving else { return }
-        do {
-            try validate(forSchedule: false, forGeneration: true)
-        } catch {
-            notice = StatusNotice(kind: .error, title: "Needs attention", detail: error.localizedDescription)
-            return
-        }
-        guard let command = DiaryEnvironment.engineCommand() else { return }
-
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("diary-settings-\(UUID().uuidString)")
-        let tempConfigURL = tempDir.appendingPathComponent("settings.json")
-        do {
-            try FileManager.default.createDirectory(
-                at: tempDir,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
-            let tempInstructionsURL = tempDir.appendingPathComponent("instructions.md")
-            if !useDefaultInstructions {
-                try instructions.write(to: tempInstructionsURL, atomically: true, encoding: .utf8)
-            }
-            let config = makeConfiguration(
-                instructionsPath: useDefaultInstructions ? "" : tempInstructionsURL.path
-            )
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(config).write(to: tempConfigURL, options: .atomic)
-        } catch {
-            try? FileManager.default.removeItem(at: tempDir)
-            notice = StatusNotice(kind: .error, title: "Needs attention", detail: error.localizedDescription)
-            return
-        }
-
-        var args = command.prefix + ["--config", tempConfigURL.path]
-        if let date {
-            args += ["--date", date]
-        }
-        if replace {
-            args.append("--replace")
-        }
-
-        working = true
-        workingMessage = date.map { "Generating entry for \($0)…" } ?? "Generating latest entry…"
-        notice = nil
-
-        let finalArgs = args
-        Task.detached {
-            let result = DiaryEnvironment.execute(command.binary, finalArgs)
-            try? FileManager.default.removeItem(at: tempDir)
-            await MainActor.run {
-                self.working = false
-                self.workingMessage = ""
-                self.refreshLastRun()
-                self.refreshEntries()
-                let detail = result.output.isEmpty ? "The process exited with code \(result.code)." : result.output
-                if result.code == 0 {
-                    switch self.lastRun?.state {
-                    case "empty":
-                        self.notice = StatusNotice(kind: .info, title: "No conversations", detail: detail)
-                    case "existing":
-                        self.notice = StatusNotice(kind: .info, title: "Entry already exists", detail: detail)
-                    case "waiting":
-                        self.notice = StatusNotice(kind: .info, title: "Waiting for the day to close", detail: detail)
-                    default:
-                        self.notice = StatusNotice(kind: .success, title: "Entry ready", detail: detail)
-                    }
-                } else {
-                    self.notice = StatusNotice(kind: .error, title: "Generation failed", detail: detail)
-                }
-            }
-        }
-    }
-
-    func previewDay(dateKey: String) async -> Result<DiaryDayPreview, Error> {
-        guard let command = DiaryEnvironment.engineCommand() else {
-            return .failure(SettingsError.message("The Bitácora engine could not be found."))
-        }
-        let args = command.prefix + [
-            "--preview",
-            "--date", dateKey,
-            "--day-start", formattedDayStart,
-            "--timezone", timezone,
-            "--agentsview-dir", archive,
-            "--output-dir", output,
-        ]
-        let result = await Task.detached {
-            DiaryEnvironment.execute(command.binary, args)
-        }.value
-        if result.code != 0 {
-            let message = result.output
-            return .failure(SettingsError.message(message.isEmpty ? "Preview failed with code \(result.code)." : message))
-        }
-        guard let decoded = try? JSONDecoder().decode(DiaryDayPreview.self, from: Data(result.stdout.utf8)) else {
-            return .failure(SettingsError.message("The engine returned an unreadable preview."))
-        }
-        return .success(decoded)
-    }
+    // MARK: - Finder
 
     func chooseFolder(forArchive: Bool) {
         let panel = NSOpenPanel()
@@ -606,8 +483,7 @@ final class DiaryStore {
         panel.message = forArchive
             ? "Select an AgentsView archive folder."
             : "Select the folder where Bitácora saves Markdown diaries."
-        let currentPath = ((forArchive ? archive : output) as NSString).expandingTildeInPath
-        panel.directoryURL = URL(fileURLWithPath: currentPath)
+        panel.directoryURL = URL(fileURLWithPath: ((forArchive ? archive : output) as NSString).expandingTildeInPath)
         panel.begin { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
             Task { @MainActor [weak self] in
@@ -616,15 +492,13 @@ final class DiaryStore {
                     self.archive = url.path
                 } else {
                     self.output = url.path
-                    self.refreshEntries()
                 }
             }
         }
     }
 
     func openDiariesFolder() {
-        let expanded = (output as NSString).expandingTildeInPath
-        let url = URL(fileURLWithPath: expanded, isDirectory: true)
+        let url = URL(fileURLWithPath: (output as NSString).expandingTildeInPath, isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         NSWorkspace.shared.open(url)
     }
@@ -632,25 +506,5 @@ final class DiaryStore {
     func openLogsFolder() {
         try? FileManager.default.createDirectory(at: DiaryEnvironment.logsURL, withIntermediateDirectories: true)
         NSWorkspace.shared.open(DiaryEnvironment.logsURL)
-    }
-
-    func openVerificationGuide() {
-        let bundled = URL(fileURLWithPath: DiaryEnvironment.runtimePath).appendingPathComponent("cli.md")
-        let source = URL(fileURLWithPath: DiaryEnvironment.sourceProjectPath).appendingPathComponent("docs/cli.md")
-        let guide = FileManager.default.fileExists(atPath: bundled.path) ? bundled : source
-        NSWorkspace.shared.open(guide)
-    }
-
-    private func makeConfiguration(instructionsPath: String) -> DiaryConfiguration {
-        DiaryConfiguration(
-            provider: provider,
-            model: model,
-            effort: effort,
-            dayStart: formattedDayStart,
-            timezone: timezone,
-            output: output,
-            archive: archive,
-            instructionsFile: instructionsPath
-        )
     }
 }

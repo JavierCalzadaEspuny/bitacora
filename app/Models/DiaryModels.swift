@@ -50,17 +50,17 @@ enum AppSection: String, CaseIterable, Identifiable {
 struct DiaryConfiguration: Codable, Equatable, Sendable {
     var provider: String
     var model: String
-    var effort: String
     var dayStart: String
     var timezone: String
     var output: String
     var archive: String
     var instructionsFile: String
 
+    var isOpenRouter: Bool { provider == "openrouter" }
+
     enum CodingKeys: String, CodingKey {
         case provider
         case model
-        case effort
         case dayStart = "day_start"
         case timezone
         case output
@@ -69,51 +69,17 @@ struct DiaryConfiguration: Codable, Equatable, Sendable {
     }
 }
 
-struct ProviderCapabilities: Decodable, Equatable, Sendable {
-    let agentsviewAvailable: Bool
-    let providers: [ProviderInfo]
-
-    enum CodingKeys: String, CodingKey {
-        case agentsviewAvailable = "agentsview_available"
-        case providers
-    }
-}
-
-struct ProviderInfo: Decodable, Identifiable, Equatable, Sendable {
-    let id: String
-    let title: String
-    let available: Bool
-    let verified: Bool
-    let efforts: [String]
-    let models: [String]
-    let caveat: String?
-
-    static let fallback: [ProviderInfo] = [
-        ProviderInfo(id: "codex", title: "Codex", available: false, verified: false,
-                     efforts: ["low", "medium", "high", "xhigh", "max"], models: [], caveat: nil),
-        ProviderInfo(id: "claude", title: "Claude Code", available: false, verified: false,
-                     efforts: ["low", "medium", "high", "max"], models: ["sonnet", "opus", "haiku"], caveat: nil),
-        ProviderInfo(id: "agy", title: "Antigravity", available: false, verified: false,
-                     efforts: ["low", "medium", "high", "xhigh", "max"], models: [], caveat: nil),
-        ProviderInfo(id: "dsh", title: "DeepSeek Harness", available: false, verified: false,
-                     efforts: ["off", "low", "high", "max"], models: ["deepseek-flash", "deepseek-v4-pro"],
-                     caveat: "DeepSeek can read outside the diary workspace. Verify the provider before scheduling."),
-    ]
-}
-
 enum SourceDisplayNames {
     private static let names: [String: String] = [
         "codex": "Codex",
         "claude": "Claude Code",
         "claude-code": "Claude Code",
         "claude-ai": "Claude.ai",
-        "agy": "Antigravity",
         "antigravity": "Antigravity",
         "antigravity-cli": "Antigravity CLI",
         "gemini": "Gemini",
         "gemini-cli": "Gemini CLI",
         "gemini-apps": "Gemini Apps",
-        "dsh": "DeepSeek Harness",
         "deepseek-harness": "DeepSeek Harness",
         "deepseek-tui": "DeepSeek TUI",
     ]
@@ -123,13 +89,13 @@ enum SourceDisplayNames {
     }
 }
 
-struct DiaryDayPreview: Decodable, Equatable, Sendable {
-    struct Source: Decodable, Equatable, Sendable {
+struct DiaryDayPreview: Equatable, Sendable {
+    struct Source: Equatable, Sendable {
         let conversations: Int
         let messages: Int
     }
 
-    struct Session: Decodable, Identifiable, Equatable, Sendable {
+    struct Session: Identifiable, Equatable, Sendable {
         let id: String
         let source: String
         let snippet: String
@@ -183,16 +149,9 @@ struct LastRunRecord: Decodable, Equatable, Sendable {
         isFailed && detail.hasPrefix("Invalid Diary configuration:")
     }
 
+    /// Scheduled runs can be retried for their day; configuration problems need Settings instead.
     var retryDate: String? {
-        if configurationFailed { return nil }
-        if scheduled == true { return date }
-        guard scheduled == nil, isFailed else { return nil }
-        return detail.split(separator: "\n").compactMap { line in
-            guard line.count >= 18, line.dropFirst(10).hasPrefix(" failed.") else { return nil }
-            let candidate = String(line.prefix(10))
-            guard candidate.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil else { return nil }
-            return candidate
-        }.first
+        scheduled == true && !configurationFailed ? date : nil
     }
 
     var label: String {

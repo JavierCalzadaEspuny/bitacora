@@ -13,6 +13,7 @@ struct TimeZonePicker: View {
     @Binding var selection: String
     @State private var isPresented = false
     @State private var query = ""
+    @FocusState private var searchFocused: Bool
 
     private var matches: [ZoneItem] {
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -43,6 +44,13 @@ struct TimeZonePicker: View {
             VStack(spacing: 8) {
                 TextField("Search time zones…", text: $query)
                     .textFieldStyle(.roundedBorder)
+                    .focused($searchFocused)
+                    .onSubmit {
+                        if let first = matches.first {
+                            selection = first.id
+                            isPresented = false
+                        }
+                    }
 
                 if matches.isEmpty {
                     ContentUnavailableView.search(text: query)
@@ -84,6 +92,7 @@ struct TimeZonePicker: View {
             }
             .padding(12)
             .frame(minWidth: 300, idealWidth: 320, minHeight: 280, idealHeight: 300)
+            .onAppear { searchFocused = true }
         }
     }
 

@@ -17,15 +17,15 @@
 </p>
 
 Bitácora turns conversations from your local AgentsView archive into a structured
-Markdown diary. Pick a supported agent CLI, keep the built-in instructions or
-customize them, and save entries to a folder you choose.
+Markdown diary. Connect OpenRouter, choose any supported text model, keep the
+built-in instructions or customize them, and save entries to a folder you choose.
 
 ## Features
 
 - **Entries reader** — Browse, filter, and read generated Markdown diaries inside the app or open them in your preferred editor.
 - **Days** — Inspect past days or the day in progress, review detected conversations and partial coverage, and generate entries on demand.
-- **Native macOS Settings (`⌘,`)** — Auto-detects installed provider CLIs and models, configures custom instructions, selects storage and archive folders, and manages the daily `launchd` schedule.
-- **Multi-provider CLI engine** — Supports Codex, Claude Code, Antigravity, and DeepSeek Harness, with isolated temporary run workspaces and zero external Python dependencies.
+- **Native macOS Settings (`⌘,`)** — Connects to OpenRouter using the macOS Keychain, searches available text models, configures custom instructions, selects storage and archive folders, and manages the daily `launchd` schedule.
+- **Pure Swift + AgentsView architecture** — Bundles AgentsView to import conversations from Codex, Claude Code, Antigravity, Gemini, and DeepSeek Harness, with zero Python or external CLI generator dependencies.
 
 ## Install the macOS app
 
@@ -35,24 +35,22 @@ customize them, and save entries to a folder you choose.
 2. Open **Bitácora** from **Applications** or Spotlight (do not run it directly from the mounted disk image so macOS saves your folder permissions and daily schedule). It requires Apple silicon and macOS 14 or later.
 3. If macOS blocks an unnotarized build on first launch, click **Done**, open **System Settings → Privacy & Security**, and choose **Open Anyway**.
 
-The app bundles its own Bitácora engine and AgentsView 0.48.0; neither Python nor
-a separate AgentsView install is needed. You do need to install and sign in to
-at least one provider CLI: Codex, Claude Code, Antigravity, or DeepSeek Harness.
-Bitácora does not manage provider accounts or credentials.
+The app bundles AgentsView 0.48.0; no separate Python, AgentsView, or agent CLI
+install is needed for generation. You only need an OpenRouter API key (or a
+provider key such as DeepSeek configured via OpenRouter BYOK).
 
 ## Quick start
 
-1. Open **Settings** (`⌘,`), choose an installed agent CLI and diary destination, then click **Save** (`⌘S`).
+1. Open **Settings** (`⌘,`), paste your OpenRouter API key, pick a model and diary destination, then click **Save** (`⌘S`).
 2. Keep the **Default** instructions or switch to **Custom** to tailor structure and tone.
 3. Use **Generate Latest Entry** (`⌘R`) in the Bitácora menu to create the latest completed entry.
 4. Read generated diaries in **Entries** (`⌘1`), or switch to **Days** (`⌘2`) to inspect a day before generating.
 
 The daily schedule defaults to midnight and stays off until enabled in **Settings**.
 It checks the selected time zone every 15 minutes and runs after the day ends.
-Before enabling it, [verify the selected provider](docs/cli.md#verify-providers-before-unattended-use).
 Bitácora stores its own conversation archive in
 `~/Library/Application Support/Diary/agentsview`; an existing AgentsView archive
-can be selected under **Storage & Archive** in **Settings**.
+can be selected under **Storage** in **Settings**.
 
 Once Bitácora is in Applications, open it once so Spotlight can index it
 (**⌘Space** → “Bitácora”), or launch it from Terminal with `open -a Bitácora`.
@@ -60,26 +58,24 @@ Once Bitácora is in Applications, open it once so Spotlight can index it
 ## Privacy & data handling
 
 Bitácora stores settings, custom instructions, and run logs under
-`~/Library/Application Support/Diary`. Conversation text selected for an entry
-is sent only to the provider CLI you choose for generation. Bitácora does not
-upload conversation data to GitHub. For provider-specific isolation details and
-manual CLI use, see the [CLI guide](docs/cli.md).
+`~/Library/Application Support/Diary`, and stores your OpenRouter API key in the
+macOS Keychain. Conversation text selected for an entry is sent only to
+OpenRouter and the model provider you choose for generation. Bitácora does not
+upload conversation data to GitHub or log conversations or API keys.
 
 ## Build from source
 
 To build the self-contained macOS app on an Apple silicon Mac, install Go 1.27.4
-or later, Python 3.11 or later, PyInstaller, and Apple's command-line developer
-tools, then run:
+or later and Apple's command-line developer tools, then run:
 
 ```sh
-python3 -m venv build/packager-venv
-build/packager-venv/bin/python -m pip install 'pyinstaller>=6,<7'
-PYTHON=build/packager-venv/bin/python ./app/package.sh
+./app/package.sh
 open "build/Bitácora.app"
 ```
 
-For UI development, `./app/build.sh` builds an unbundled app that uses the
-source checkout, system Python, and an AgentsView binary already on your Mac.
+For UI development without building AgentsView from source, `./app/build.sh`
+compiles the Swift app and uses an `agentsview` binary on `PATH`, or you can
+bundle a local binary via `DIARY_AGENTSVIEW_SOURCE=/path/to/agentsview ./app/build.sh`.
 
 Bitácora's version is kept in [`VERSION`](VERSION). Release tags use the format
 `vMAJOR.MINOR.PATCH` and must match `VERSION`; pushing a tag triggers GitHub
@@ -87,7 +83,6 @@ Actions to build and publish the Apple silicon disk image. See the [release inst
 
 ## Guides
 
-- [Command-line use and providers](docs/cli.md)
 - [Default diary instructions](INSTRUCTIONS.md)
 - [Release & packaging guide](docs/releasing.md)
 

@@ -44,17 +44,21 @@ struct EntriesView: View {
                     Button("Try Again") { store.refreshEntries() }
                     Button("Open Settings") { openSettings() }
                 }
+            } else if !store.entriesLoaded && store.entries.isEmpty {
+                ProgressView("Loading entries…")
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if store.entries.isEmpty && !store.loadingEntries {
                 ContentUnavailableView {
                     Label("No Diary Entries Yet", systemImage: "book.closed")
                 } description: {
-                    if store.provider.isEmpty {
-                        Text("Choose an agent in Settings to start generating Markdown diaries in \((store.output as NSString).abbreviatingWithTildeInPath).")
+                    if !store.isConfigured {
+                        Text("Connect OpenRouter and choose a model in Settings to start generating Markdown diaries in \((store.output as NSString).abbreviatingWithTildeInPath).")
                     } else {
                         Text("Generated Markdown diaries saved in \((store.output as NSString).abbreviatingWithTildeInPath) will appear here.")
                     }
                 } actions: {
-                    if store.provider.isEmpty {
+                    if !store.isConfigured {
                         Button("Open Settings") {
                             openSettings()
                         }
@@ -106,6 +110,9 @@ struct EntriesView: View {
                     text: $searchText
                 )
                     .textFieldStyle(.plain)
+                    .onExitCommand {
+                        if !searchText.isEmpty { searchText = "" }
+                    }
                 if !searchText.isEmpty {
                     Button("Clear", systemImage: "xmark.circle.fill") {
                         searchText = ""

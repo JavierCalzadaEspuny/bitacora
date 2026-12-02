@@ -8,13 +8,9 @@ struct MainView: View {
     @State private var dismissedFailure: LastRunRecord?
 
     private var statusSubtitle: String {
-        var parts: [String] = [
-            store.scheduled ? "Daily \(store.formattedDayStart)" : "Manual"
-        ]
-        if let provider = store.selectedProvider {
-            parts.append(provider.title)
-        }
-        return parts.joined(separator: " · ")
+        let scheduleLabel = store.scheduled ? "Daily \(store.formattedDayStart)" : "Manual"
+        let modelLabel = store.isConfigured ? store.modelShortName : "Setup needed"
+        return "\(scheduleLabel) · \(modelLabel)"
     }
 
     var body: some View {
@@ -50,6 +46,20 @@ struct MainView: View {
                 .padding(.vertical, 10)
                 .background(.regularMaterial)
                 .overlay(alignment: .bottom) { Divider() }
+            } else if !store.working, store.notice == nil, store.scheduled, !store.isConfigured {
+                HStack(spacing: 10) {
+                    Image(systemName: "info.circle.fill")
+                        .foregroundStyle(Color.accentColor)
+                    Text("OpenRouter setup required for the daily schedule")
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(2)
+                    Spacer()
+                    Button("Open Settings") { openSettings() }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.regularMaterial)
+                .overlay(alignment: .bottom) { Divider() }
             }
 
             sectionContent
@@ -77,26 +87,24 @@ struct MainView: View {
             }
 
             ToolbarItem(placement: .primaryAction) {
-                Button {
+                Button("Settings", systemImage: "gearshape") {
                     openSettings()
-                } label: {
-                    Label(
-                        "Settings",
-                        systemImage: store.hasUnsavedChanges ? "gearshape.fill" : "gearshape"
-                    )
                 }
                 .labelStyle(.iconOnly)
-                .help(store.hasUnsavedChanges ? "Settings — unsaved changes (⌘,)" : "Settings (⌘,)")
+                .help("Settings (⌘,)")
             }
         }
         .frame(minWidth: 680, minHeight: 500)
         .task {
             store.refreshLastRun()
+            store.refreshKeychainStatus()
             await store.loadEntries()
-            await store.refreshProviders()
         }
         .onChange(of: scenePhase) {
-            if scenePhase == .active { store.refreshLastRun() }
+            if scenePhase == .active {
+                store.refreshLastRun()
+                store.refreshKeychainStatus()
+            }
         }
     }
 

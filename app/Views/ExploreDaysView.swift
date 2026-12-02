@@ -169,7 +169,7 @@ struct ExploreDaysView: View {
                     HStack(spacing: 6) {
                         ForEach(preview.sources.keys.sorted(), id: \.self) { sourceID in
                             if let stats = preview.sources[sourceID] {
-                                Text("\(store.providerTitle(for: sourceID)) · \(stats.conversations)")
+                                Text("\(SourceDisplayNames.title(for: sourceID)) · \(stats.conversations)")
                                     .font(.caption.weight(.medium))
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
@@ -190,7 +190,7 @@ struct ExploreDaysView: View {
             Text(verbatim: session.snippet)
                 .lineLimit(2)
             HStack(spacing: 6) {
-                Text(store.providerTitle(for: session.source))
+                Text(SourceDisplayNames.title(for: session.source))
                     .fontWeight(.medium)
                 Text("·")
                 Text("\(session.messages) messages")
